@@ -1746,21 +1746,29 @@
        而不是把页签逐个压成竖排（原来的表现）。 */
     flex-wrap: wrap;
     row-gap: 2px;
-    padding: 10px 16px;
+    padding: 10px 14px;
     border-bottom: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
     flex-shrink: 0;
 }
 .north-lifelog-dock-tabs {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-wrap: nowrap;
+    /* 页签从 3 个变 4 个（记录 / 清单 / 统计 / 回顾）之后，「日历」挪去了右侧工具区，
+       总宽跟以前基本持平。这里仍留一条横向溢出的退路：
+       侧栏被拖到极窄时页签整行左右滑动，而不是把工具区挤到第二行去。 */
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
 }
+.north-lifelog-dock-tabs::-webkit-scrollbar { display: none; }
 .north-lifelog-dock-tab {
-    /* 12px → 10px：页签从 3 个变 4 个（记录 / 清单 / 统计 / 日历）之后，
-       按默认侧栏宽度算总宽正好卡在临界点，收窄这一档才不会把刷新按钮挤到第二行。
-       实测：4 × 48 + 3 × 6（gap）+ 32（刷新）+ 32（左右内边距）= 274px。 */
-    padding: 6px 10px;
+    /* 左右留白收到 7px：页签固定 4 个之后，还得给右侧「日历 + 刷新」两个图标按钮
+       腾出位置。实测（含紧凑页签）：4 × (26 字 + 14) + 3 × 3（gap）
+       + 2 × 26 + 2（工具 gap）+ 28（左右内边距）≈ 259px —— 默认侧栏宽度下仍是单行。 */
+    padding: 6px 7px;
     border: none;
     background: transparent;
     color: var(--b3-theme-on-surface-light);
@@ -1770,6 +1778,7 @@
     line-height: 1.4;
     font-family: inherit;
     white-space: nowrap;
+    flex: 0 0 auto;
     transition: color 0.15s, background 0.15s;
 }
 .north-lifelog-dock-tab:hover {
@@ -1781,9 +1790,11 @@
     background: color-mix(in srgb, var(--b3-theme-primary) 14%, transparent);
     font-weight: 600;
 }
-.north-lifelog-dock-refresh {
-    width: 32px;
-    height: 32px;
+/* 头部右侧的两个图标按钮：打开日历标签页 / 刷新。
+   同为 26px 见方，图标 17px —— 比页签略矮一点，视觉上退到页签后面。 */
+.north-lifelog-dock-tool {
+    width: 26px;
+    height: 26px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1791,17 +1802,18 @@
     background: transparent;
     color: var(--b3-theme-on-surface);
     cursor: pointer;
-    border-radius: 8px;
+    border-radius: 7px;
+    flex: 0 0 auto;
     transition: color 0.15s, background 0.15s;
 }
-.north-lifelog-dock-refresh:hover {
+.north-lifelog-dock-tool:hover {
     color: var(--b3-theme-primary);
     background: var(--b3-list-hover);
 }
-/* 头部图标统一尺寸：跟着按钮一起放大，线宽观感更饱满 */
-.north-lifelog-dock-refresh svg {
-    width: 20px;
-    height: 20px;
+/* 头部图标统一尺寸：线宽观感跟按钮同档，不缩成小点 */
+.north-lifelog-dock-tool svg {
+    width: 17px;
+    height: 17px;
     display: block;
 }
 /* Dock 内时间轴微调：面板宽度有限，稍微压缩侧边留白 */
@@ -2645,6 +2657,312 @@
 }
 .north-lifelog-lv-dur svg { width: 10px; height: 10px; display: block; opacity: 0.8; }
 
+/* ===================== Dock「回顾」视图 =====================
+   头部第四个页签对应的面板。数据与工作台「回顾」分类同源
+   （index.js 的 _buildLifeLogDockReviewHtml 复用 _reviewPicks / _reviewFootprint），
+   这里只负责窄版排版：侧栏通常只有 260px 宽，工作台那张卡的 62px 日期列、
+   12px 间距、白底卡片外框在这都放不下，所以结构另起一套 north-dock-rv-*。
+   三段自上而下：
+     ① 卡头（标题 + 共 N 条）与周期一句话；
+     ② 这一批旧记录（日期列 40px + 右侧「类型 / 时间 / 正文两行」）；
+     ③ 回顾足迹（一年一行横条）+ 最早一条的入口。
+   颜色只给类型：日期列那档「N 年前」也吃 --tt-c，其余全走主题灰阶 —— 
+   一屏里只有三四个色点，窄栏才不花。 */
+
+.north-lifelog-dock-review {
+    overflow-y: auto;
+    padding: 12px 16px 20px;
+    background: var(--b3-theme-background);
+    /* 与记录 / 清单两页一致：细窄侧栏不出滚动条，靠滚动位置感知进度 */
+    scrollbar-width: none;
+}
+.north-lifelog-dock-review::-webkit-scrollbar { display: none; }
+
+/* —— 卡头 —— */
+.north-dock-rv-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.north-dock-rv-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--b3-theme-on-background);
+}
+.north-dock-rv-sub {
+    font-size: 11px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.north-dock-rv-period {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
+}
+
+/* —— 这一批旧记录 —— */
+.north-dock-rv-list {
+    display: flex;
+    flex-direction: column;
+    margin-top: 6px;
+}
+.north-dock-rv-item {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    width: 100%;
+    padding: 9px 6px;
+    border: none;
+    /* 透明底而不是背景色：让悬停时才浮起，平时完全贴住侧栏 */
+    background: transparent;
+    border-radius: 8px;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+/* 分隔线画在行上、不占额外高度（与工作台同一手法） */
+.north-dock-rv-item + .north-dock-rv-item {
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--b3-border-color) 45%, transparent);
+}
+.north-dock-rv-item:hover {
+    background: var(--b3-list-hover);
+    box-shadow: none;
+}
+.north-dock-rv-item:hover + .north-dock-rv-item {
+    box-shadow: none;
+}
+.north-dock-rv-date {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding-top: 1px;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-rv-date b {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--tt-c, var(--b3-theme-primary));
+}
+.north-dock-rv-date i {
+    font-style: normal;
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+}
+.north-dock-rv-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.north-dock-rv-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    min-width: 0;
+}
+.north-dock-rv-type {
+    color: var(--tt-c, var(--b3-theme-primary));
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.north-dock-rv-time {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-rv-tick {
+    flex: 0 0 auto;
+    color: var(--tt-c, var(--b3-theme-primary));
+}
+.north-dock-rv-text {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--b3-theme-on-background);
+    /* 长记录最多两行：回顾是"瞥一眼"，全文点开再看 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+/* 已完成的任务：正文压灰 + 划掉（划掉的颜色跟类型色同源，不是纯灰） */
+.north-dock-rv-item.is-done .north-dock-rv-text {
+    color: var(--b3-theme-on-surface-light);
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--tt-c, #888) 45%, transparent);
+}
+
+/* —— 换一批 —— */
+.north-dock-rv-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 9px;
+    border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 45%, transparent);
+}
+.north-dock-rv-hint {
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.north-dock-rv-next {
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+    color: var(--b3-theme-primary);
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.north-dock-rv-next:hover {
+    background: color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+}
+
+/* —— 回顾足迹 —— */
+.north-dock-rv-fp {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 45%, transparent);
+}
+.north-dock-rv-fp-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.north-dock-rv-fp-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--b3-theme-on-background);
+}
+.north-dock-rv-fp-sub {
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+.north-dock-rv-fp-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.north-dock-rv-fp-row {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) 24px;
+    align-items: center;
+    gap: 8px;
+    cursor: default;
+}
+.north-dock-rv-fp-year {
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-rv-fp-row.is-cur .north-dock-rv-fp-year {
+    color: var(--b3-theme-primary);
+    font-weight: 600;
+}
+/* 轨道给一条极淡的底线色：条短的时候也能看出「这一行有数据」 */
+.north-dock-rv-fp-track {
+    height: 8px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 5%, transparent);
+    overflow: hidden;
+}
+.north-dock-rv-fp-track i {
+    display: block;
+    height: 100%;
+    min-width: 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 20%, transparent);
+    transition: background 0.15s;
+}
+/* 当年那条才上主题色：一屏只留一个焦点，全部染色反而看不出"哪条是今年" */
+.north-dock-rv-fp-row.is-cur .north-dock-rv-fp-track i {
+    background: color-mix(in srgb, var(--b3-theme-primary) 62%, transparent);
+}
+.north-dock-rv-fp-row:hover .north-dock-rv-fp-track i {
+    background: var(--b3-theme-primary);
+}
+.north-dock-rv-fp-num {
+    text-align: right;
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-rv-fp-row.is-cur .north-dock-rv-fp-num {
+    color: var(--b3-theme-primary);
+    font-weight: 600;
+}
+.north-dock-rv-fp-foot {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+}
+.north-dock-rv-fp-first {
+    padding: 3px 7px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--b3-theme-on-surface-light);
+    font-size: 10.5px;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.north-dock-rv-fp-first:hover {
+    background: var(--b3-list-hover);
+    color: var(--b3-theme-on-background);
+}
+
+/* —— 空态 / 关着 —— */
+.north-dock-rv-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 200px;
+    padding: 24px 8px;
+    font-size: 12px;
+    line-height: 1.75;
+    color: var(--b3-theme-on-surface-light);
+    text-align: center;
+}
+.north-dock-rv-btn {
+    padding: 5px 14px;
+    border: none;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+    color: var(--b3-theme-primary);
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.north-dock-rv-btn:hover {
+    background: color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+}
+
 /* ===================== Dock 紧凑模式（最终覆盖） =====================
    由 index.js 的 _applyDockCompact() 在 dock 根元素上切换
    .north-lifelog-dock-compact，前提是根元素同时带
@@ -2660,16 +2978,16 @@
   padding: 6px 12px;
 }
 .north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-tab {
-  padding: 4px 10px;
+  padding: 4px 8px;
   font-size: 13px;
 }
-.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-refresh {
-  width: 28px;
-  height: 28px;
+.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-tool {
+  width: 26px;
+  height: 26px;
 }
-.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-refresh svg {
-  width: 18px;
-  height: 18px;
+.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-tool svg {
+  width: 17px;
+  height: 17px;
 }
 .north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-calendar-week-strip {
   margin-top: 0;
@@ -2700,6 +3018,17 @@
 /* 清单视图跟着紧凑一档：留白与行高各收一点，一屏能多看三五行 */
 .north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-listview {
   padding: 8px 12px 14px;
+}
+/* 回顾页同款收紧：卡片内边距、行内上下留白一起缩，一屏能多放一条旧记录 */
+.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-dock-review {
+  padding: 8px 12px 16px;
+}
+.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-dock-rv-item {
+  padding: 7px 6px;
+}
+.north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-dock-rv-fp {
+  margin-top: 12px;
+  padding-top: 10px;
 }
 .north-luna-lifelog-dock-root.north-lifelog-dock-compact .north-lifelog-lv-row {
   min-height: 22px;

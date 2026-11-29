@@ -1425,7 +1425,7 @@
       });
 
       /* 日历标签页：注册 tab 类型。
-         Dock 页签栏的「日历」走 _openCalendarTab() → openTab，
+         Dock 头部工具区的日历图标走 _openCalendarTab() → openTab，
          打开后思源会在主区域建一个 tab，渲染交给 _renderCalendarTab。 */
       const plugin = this;
       this.addTab({
@@ -1440,7 +1440,7 @@
       });
 
       /* 侧栏 Dock：1:1 复刻「轻语」LifeLog 侧边栏视图
-         （记录 / 统计页签 + 周历筛选 + 时间轴 + 悬浮添加 + 类型选择弹层）。
+         （记录 / 清单 / 统计 / 回顾 四个页签 + 周历筛选 + 时间轴 + 悬浮添加 + 类型选择弹层）。
          注册之前先把存档里的标题 / 快捷键校正过来 —— addDock 一跑，config
          就被存档整份覆盖了，那时候再改就晚了。 */
       this._syncDockMeta();
@@ -2068,25 +2068,26 @@
         );
       }
 
-      /* —— 回顾设置：工作台「回顾」分类那两张卡 ——
+      /* —— 回顾设置：工作台「回顾」分类 + 侧栏「回顾」页签，两处共用同一套规则 ——
          三个开关各管一件事，互不牵连：
-           开关 —— 整张卡片在不在（关掉就彻底不渲染，不留空壳）；
+           开关 —— 整张卡片 / 整个页签在不在（关掉就彻底不渲染，不留空壳）；
            条数 —— 一次挑几条（1 / 3 / 5，默认 3）；
            范围 —— 从多长的历史里挑（近一年 / 近三年 / 全部）。
-         改动只重绘已打开的日历标签页，不重查数据库 —— 回顾读的是同一份缓存，
-         池子变窄只是换个筛法。 */
+         改动只重绘已打开的日历标签页与侧栏回顾页，不重查数据库 —— 回顾读的是
+         同一份缓存，池子变窄只是换个筛法。 */
       if (reviewCard) {
         reviewCard.appendChild(
           this._buildRow({
             title: "回顾",
             desc:
-              "在工作台「回顾」分类里挑几条旧记录回看；同一周期内始终是同一批，点卡片上的「换一批」可以再抽一次。",
+              "在工作台「回顾」分类和侧栏「回顾」页签里挑几条旧记录回看；同一周期内始终是同一批，点「换一批」可以再抽一次。",
             controlType: "toggle",
             value: this._reviewOn(),
             onChange: (v) => {
               this.data.reviewOn = !!v;
               this._persist("保存回顾开关");
               this._refreshCalendarTabs();
+              this._refreshDockReview();
             },
           })
         );
@@ -2101,13 +2102,14 @@
               this.data.reviewCount = normReviewCount(v);
               this._persist("保存回顾条数");
               this._refreshCalendarTabs();
+              this._refreshDockReview();
             },
           })
         );
         reviewCard.appendChild(
           this._buildRow({
             title: "回顾周期",
-            desc: "多久换一批。「每周」就是这一周固定看同一批，下周自动翻新；想提前换就点卡片上的「换一批」。",
+            desc: "多久换一批。「每周」就是这一周固定看同一批，下周自动翻新；想提前换就点「换一批」。",
             controlType: "select",
             options: REVIEW_CADENCE_OPTIONS,
             value: this._reviewCadence(),
@@ -2115,6 +2117,7 @@
               this.data.reviewCadence = normReviewCadence(v);
               this._persist("保存回顾周期");
               this._refreshCalendarTabs();
+              this._refreshDockReview();
             },
           })
         );
@@ -2129,6 +2132,7 @@
               this.data.reviewScope = normReviewScope(v);
               this._persist("保存回顾范围");
               this._refreshCalendarTabs();
+              this._refreshDockReview();
             },
           })
         );
@@ -3665,12 +3669,14 @@
          · 排除今天 —— 今天刚写的还没到回看的时候；
          · 只要内容非空 —— 空内容的记录翻出来只有一行时间，没有回看价值；
          · 范围按「距今天数」算，不按自然年 —— 「近一年」对 12 月 31 日
-           和 1 月 1 日应该是同一个长度，按年份切会在年初突然只剩几天。 */
-    _reviewPool() {
+           和 1 月 1 日应该是同一个长度，按年份切会在年初突然只剩几天。
+       ignoreScreen = true 时跳过顶栏那排筛选 —— 侧栏 Dock 没有那排芯片，
+       跟着筛会让侧栏莫名其妙只剩一类记录（详见 _buildLifeLogDockReviewHtml）。 */
+    _reviewPool(ignoreScreen) {
       /* 顶栏的类型筛选 / 「只看任务」也管这一张卡：
          工作台上其它记录类卡片都跟着筛，回顾卡要是照旧全量翻，
          筛了「阅读」却在回顾里看见「记录」，读起来就像筛错了。 */
-      const all = this._reviewSourceRecords();
+      const all = this._reviewSourceRecords(ignoreScreen);
       const now = new Date();
       const todayKey = this._calKey(now);
       if (!Array.isArray(all) || !all.length) return { pool: [], todayKey };
@@ -3694,10 +3700,12 @@
 
     /* 回顾的取数：记录那份缓存（与指标同理，文档数据源的 content 是标题，
        翻标题没有意义），再按顶栏选中的类型 / 只看任务收窄。
-       筛选逻辑与 _calTabFilteredRecords 同一口径，只是数据源固定为记录。 */
-    _reviewSourceRecords() {
+       筛选逻辑与 _calTabFilteredRecords 同一口径，只是数据源固定为记录。
+       ignoreScreen = true 时不做那两道筛选（侧栏 Dock 用，那里没有筛选入口）。 */
+    _reviewSourceRecords(ignoreScreen) {
       const all = this._metricRecords();
       if (!Array.isArray(all) || !all.length) return [];
+      if (ignoreScreen) return all;
       const picked = this._calTabTypeFilter;
       const hasTypeFilter = !!(picked && picked.size);
       const taskOnly = !!this._calTabTaskOnly && this._taskTypes().length > 0;
@@ -3725,8 +3733,8 @@
          · 同一周期、同一批序号，刷新多少次都是同一组（不会一晃就变）；
          · 点「换一批」把序号 +1，才换一组；
          · 周期换了（跨天 / 跨周 / 跨月），序号自动归零、重新起一批。 */
-    _reviewPicks() {
-      const { pool, todayKey } = this._reviewPool();
+    _reviewPicks(ignoreScreen) {
+      const { pool, todayKey } = this._reviewPool(ignoreScreen);
       const period = this._reviewPeriod();
       const n = this._reviewCount();
       if (!pool.length)
@@ -3795,8 +3803,8 @@
        两个信息不重叠：抽到的那几条看内容，这张看分布。
        （先试过把「历年同期」逐条列出来，可每天通常只有一条，
        结果和上面那张一字不差，看着像渲染了两次，所以改成看分布。） */
-    _reviewFootprint() {
-      const { pool } = this._reviewPool();
+    _reviewFootprint(ignoreScreen) {
+      const { pool } = this._reviewPool(ignoreScreen);
       const byYear = new Map();
       pool.forEach((r) => {
         const y = Number(String(r.date).slice(0, 4));
@@ -6074,8 +6082,9 @@
 
     /* ============================================================
      * LifeLog Dock 侧边栏视图（1:1 复刻「轻语」）
-     * - 页签：记录 / 统计；右侧工具：刷新
+     * - 页签：记录 / 清单 / 统计 / 回顾；右侧工具：打开日历标签页 / 刷新
      * - 记录视图：周历条（本周）+ 时间轴 + 悬浮添加按钮
+     * - 回顾视图：与工作台「回顾」分类同源的一批旧记录 + 按年足迹
      * - 数据源：custom-<前缀>-* 块属性（轻迹自己的打标体系，前缀可在设置中自定义）
      * ============================================================ */
 
@@ -6233,7 +6242,7 @@
       );
     }
 
-    /* 渲染 Dock 主体（页签 + 周历 + 时间轴 + 统计 + FAB + 弹层） */
+    /* 渲染 Dock 主体（页签 + 周历 + 时间轴 + 统计 + 回顾 + FAB + 弹层） */
     _renderLifeLogDockContent(root) {
       if (!root) return;
       root.classList.add("fn__flex-1", "fn__flex-column", "north-luna-lifelog-dock-root");
@@ -6243,11 +6252,14 @@
                     <button class="north-lifelog-dock-tab active" data-dock-tab="records" id="lifelog-dock-tab-records">记录</button>
                     <button class="north-lifelog-dock-tab" data-dock-tab="list" id="lifelog-dock-tab-list">清单</button>
                     <button class="north-lifelog-dock-tab" data-dock-tab="stats" id="lifelog-dock-tab-stats">统计</button>
-                    <button class="north-lifelog-dock-tab" id="lifelog-dock-open-calendar" data-tip="在标签页中打开日历">日历</button>
+                    <button class="north-lifelog-dock-tab" data-dock-tab="review" id="lifelog-dock-tab-review">回顾</button>
                 </div>
                 <div class="north-lifelog-dock-tools">
-                    <button class="north-lifelog-dock-refresh" id="north-lifelog-dock-refresh" data-tip="刷新">
-                        <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><use xlink:href="#iconRefresh"></use></svg>
+                    <button class="north-lifelog-dock-tool" id="lifelog-dock-open-calendar" data-tip="在标签页中打开日历">
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17"><use xlink:href="#iconCalendar"></use></svg>
+                    </button>
+                    <button class="north-lifelog-dock-tool" id="north-lifelog-dock-refresh" data-tip="刷新">
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17"><use xlink:href="#iconRefresh"></use></svg>
                     </button>
                 </div>
             </div>
@@ -6259,6 +6271,7 @@
             <div class="fn__flex-1 north-lifelog-dock-listview" id="north-lifelog-dock-listview" style="display:none">
                 <div class="north-lifelog-lv-empty">加载中…</div>
             </div>
+            <div class="fn__flex-1 north-lifelog-dock-review" id="north-lifelog-dock-review" style="display:none"></div>
             <button class="north-lifelog-dock-fab" id="lifelogDockFab" data-tip="添加记录">
                 <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><use xlink:href="#iconAdd"></use></svg>
             </button>
@@ -6302,11 +6315,13 @@
         refreshBtn.addEventListener("click", () => {
           this._refreshLifeLogDockContent(true);
           if (this._dockActiveView === "stats") this._renderLifeLogDockStats(root);
+          if (this._dockActiveView === "review") this._renderLifeLogDockReview(root);
         });
       }
-      /* 绑定顶部页签切换（记录 / 清单 / 统计）。
+      /* 绑定顶部页签切换（记录 / 清单 / 统计 / 回顾）。
          「日历」不参与 Dock 内部切换 —— 它是打开思源标签页的入口，
-         因此不带 data-dock-tab，在这里被 if (!target) 跳过。 */
+         已经挪到工具区做成图标按钮（#lifelog-dock-open-calendar），
+         不带 data-dock-tab，因此不在这批页签里。 */
       const tabs = root.querySelectorAll(".north-lifelog-dock-tab");
       tabs.forEach((tab) => {
         tab.addEventListener("click", () => {
@@ -6320,6 +6335,9 @@
           /* 清单视图每次切进来都重画一遍：它比记录视图多算了「每日小结」，
              趁切换时用缓存重算，用户看到的永远是当前数据。 */
           if (target === "list") this._renderLifeLogDockListView();
+          /* 回顾同理：它只做纯计算（缓存里挑几条 + 按年分桶），
+             每次切进来重画一遍，跨过零点 / 换周期后不会停在上一批。 */
+          if (target === "review") this._renderLifeLogDockReview(root);
         });
       });
       /* 「日历」：在思源标签页里打开日历视图 */
@@ -6336,20 +6354,201 @@
       const records = this._dockActiveView === "records";
       const stats = this._dockActiveView === "stats";
       const listView = this._dockActiveView === "list";
+      const review = this._dockActiveView === "review";
       const strip = root.querySelector("#lifelog-dock-week-strip");
       const listEl = root.querySelector("#north-lifelog-dock-list");
       const statsEl = root.querySelector("#north-lifelog-dock-stats");
       const lvEl = root.querySelector("#north-lifelog-dock-listview");
+      const rvEl = root.querySelector("#north-lifelog-dock-review");
       const fab = root.querySelector("#lifelogDockFab");
       const tabs = root.querySelectorAll(".north-lifelog-dock-tab");
       if (strip) strip.style.display = records ? "" : "none";
       if (listEl) listEl.style.display = records ? "" : "none";
       if (lvEl) lvEl.style.display = listView ? "" : "none";
       if (statsEl) statsEl.style.display = stats ? "" : "none";
+      if (rvEl) rvEl.style.display = review ? "" : "none";
+      /* 「添加记录」的悬浮按钮只在记录视图出现：其余几页铺的都是聚合结果，
+         在回顾页上摆一个 + 会让人以为「点一下能新建一条回顾」 */
       if (fab) fab.style.display = records ? "" : "none";
       tabs.forEach((t) => {
         const on = t.dataset.dockTab === this._dockActiveView;
         t.classList.toggle("active", !!on);
+      });
+    }
+
+    /* ===================== Dock「回顾」视图 =====================
+       与工作台「回顾」分类同源：同一份记录缓存、同一套挑选规则
+       （_reviewPicks：往年同期优先 → 不够再从池子里随机补齐，
+       种子是「周期 + 换批序号」，所以侧栏与标签页看到的是同一批）。
+       区别只在排版 —— 侧栏通常只有 260px 宽，工作台那张卡的
+       62px 日期列、12px 间距、卡片外框在这里都放不下，
+       所以另写一套窄版结构（north-dock-rv-*），数据层完全复用。
+       ─────────────────────────────────────────────────────────── */
+
+    /* 把面板内容重画一遍。box 是持久的，点击监听只在 box 上挂一次。 */
+    _renderLifeLogDockReview(root) {
+      const el = root || this._lifeLogDockEl;
+      if (!el) return;
+      const box = el.querySelector("#north-lifelog-dock-review");
+      if (!box) return;
+      box.innerHTML = this._buildLifeLogDockReviewHtml();
+      this._bindLifeLogDockReview(box, el);
+    }
+
+    /* 回顾设置变动后同步侧栏：只在正停在回顾页时才需要重画
+       （不在回顾页的话，下次切进来一定会重画）。 */
+    _refreshDockReview() {
+      if (!this._lifeLogDockEl) return;
+      if (this._dockActiveView !== "review") return;
+      this._renderLifeLogDockReview(this._lifeLogDockEl);
+    }
+
+    /* 侧栏回顾页的 HTML。四种状态各给一套：
+         开关关着 → 说明 + 去设置；数据还没到 → 加载中；
+         池子空 → 按「一条记录都没有」和「被范围筛空」分开说；正常 → 列表 + 足迹。 */
+    _buildLifeLogDockReviewHtml() {
+      if (!this._reviewOn()) {
+        return `<div class="north-dock-rv-empty">回顾关着。<br>去「设置 → 回顾设置」打开，这里就会跟着翻旧账。<button class="north-dock-rv-btn" type="button" data-dock-rv-act="settings">去设置</button></div>`;
+      }
+      /* 缓存还没回来（首次打开侧栏的一瞬间）：不摆"写几天记录"的假空态 */
+      if (!Array.isArray(this._lifelogDockCache)) {
+        return `<div class="north-dock-rv-empty">加载中…</div>`;
+      }
+      /* 侧栏没有顶栏那排类型筛选，所以这里**不跟**它走
+         （ignoreScreen = true）。否则在标签页筛了「阅读」再回到侧栏，
+         会看到一堆只剩阅读的"旧账"，而侧栏里没有任何地方能看出被筛过、
+         也没地方取消 —— 那才是最费解的状态。 */
+      const { picks, poolSize, period } = this._reviewPicks(true);
+      const head = `<div class="north-dock-rv-head">
+                <span class="north-dock-rv-title">回顾</span>
+                <span class="north-dock-rv-sub">${
+                  poolSize ? `共 ${poolSize} 条旧记录` : "还没有可回顾的记录"
+                }</span>
+            </div>
+            ${
+              poolSize
+                ? `<div class="north-dock-rv-period">${escapeHtml(period.label)}</div>`
+                : ""
+            }`;
+      if (!picks.length) {
+        const hasAny = this._metricRecords().length > 0;
+        return `${head}<div class="north-dock-rv-empty">${
+          hasAny
+            ? "这个范围里还没有可回顾的记录，把「回顾范围」放宽看看"
+            : "写几天记录，这里就会开始翻旧账了"
+        }</div>`;
+      }
+      const rows = picks
+        .map((r) => {
+          const color = this._calRecordColor(r) || DEFAULT_TYPE_COLOR;
+          const isTask = this._isTaskRecord(r);
+          const done = !!r.done;
+          return `<button class="north-dock-rv-item${
+            done ? " is-done" : ""
+          }" type="button" style="--tt-c:${escapeHtml(color)}" data-dock-rv-id="${escapeHtml(
+            r.id || ""
+          )}" data-tip="${escapeHtml(`${r.date} ${r.time || ""} · ${r.type || ""}`)}">
+                <span class="north-dock-rv-date">
+                    <b>${escapeHtml(this._reviewAgoLabel(r.date))}</b>
+                    <i>${escapeHtml(String(r.date).slice(5))}</i>
+                </span>
+                <span class="north-dock-rv-body">
+                    <span class="north-dock-rv-meta">${
+                      /* 与工作台一致：只给已完成的任务画一枚勾，不做可点方框 ——
+                         回顾是"回看"，不是"待办" */
+                      isTask && done ? this._taskCheckSvg("north-dock-rv-tick", 10) : ""
+                    }<span class="north-dock-rv-type">${escapeHtml(
+                      r.type || ""
+                    )}</span><span class="north-dock-rv-time">${escapeHtml(
+                      r.time || ""
+                    )}</span></span>
+                    <span class="north-dock-rv-text">${escapeHtml(
+                      this._brToSpace(r.content)
+                    )}</span>
+                </span>
+            </button>`;
+        })
+        .join("");
+      return `${head}
+            <div class="north-dock-rv-list">${rows}</div>
+            <div class="north-dock-rv-foot">
+                <span class="north-dock-rv-hint">每${escapeHtml(
+                  period.unit
+                )}固定这一批</span>
+                <button class="north-dock-rv-next" type="button" data-dock-rv-act="next">换一批</button>
+            </div>
+            ${this._buildDockReviewFootprintHtml()}`;
+    }
+
+    /* 「回顾足迹」的窄版：一年一行横条。
+       年份多了就只画最近 8 根 —— 侧栏是一列窄条，12 根会把面板拉得很长，
+       而每根只剩一两个像素的差别也读不出来；省掉的几年在副标题里交代。 */
+    _buildDockReviewFootprintHtml() {
+      const { years, total, max, first } = this._reviewFootprint(true);
+      if (!years.length) return "";
+      const shown = years.slice(-8);
+      const hidden = years.length - shown.length;
+      const curYear = new Date().getFullYear();
+      const bars = shown
+        .map((y) => {
+          const w = Math.max(2, Math.round((y.count / max) * 100));
+          return `<div class="north-dock-rv-fp-row${
+            y.year === curYear ? " is-cur" : ""
+          }" data-tip="${y.year} 年 · ${y.count} 条"><span class="north-dock-rv-fp-year">${
+            y.year
+          }</span><span class="north-dock-rv-fp-track"><i style="width:${w}%"></i></span><span class="north-dock-rv-fp-num">${
+            y.count
+          }</span></div>`;
+        })
+        .join("");
+      return `<div class="north-dock-rv-fp">
+            <div class="north-dock-rv-fp-head">
+                <span class="north-dock-rv-fp-title">回顾足迹</span>
+                <span class="north-dock-rv-fp-sub">${
+                  hidden > 0 ? `更早还有 ${hidden} 年 · ` : ""
+                }共 ${total} 条 · 跨 ${years.length} 年</span>
+            </div>
+            <div class="north-dock-rv-fp-chart">${bars}</div>
+            ${
+              first
+                ? `<div class="north-dock-rv-fp-foot"><button class="north-dock-rv-fp-first" type="button" data-dock-rv-id="${escapeHtml(
+                    first.id || ""
+                  )}" data-tip="打开这一条">最早一条 · ${escapeHtml(
+                    first.date
+                  )}</button></div>`
+                : ""
+            }
+        </div>`;
+    }
+
+    /* 侧栏回顾页的交互：只在 box 上挂一次（innerHTML 每次重画，委托在这里不受影响）。
+       三种动作：点记录条目 / 点最早期那条 → 跳文档；换一批 → 序号 +1 再重画。 */
+    _bindLifeLogDockReview(box, root) {
+      if (!box || box._dockReviewBound) return;
+      box._dockReviewBound = true;
+      box.addEventListener("click", (e) => {
+        const target = e.target.closest && e.target.closest("[data-dock-rv-act],[data-dock-rv-id]");
+        if (!target || !box.contains(target)) return;
+        const act = target.dataset.dockRvAct || "";
+        if (act === "next") {
+          /* 序号与周期 key 一起更新，规则与标签页里那颗「换一批」完全相同
+             （见 _reviewPicks 里按周期归零的说明）；两处共用一份状态，
+             所以在哪边换的批，另一边看到的都是同一批。 */
+          const periodKey = this._reviewPeriod().key;
+          this._reviewRound =
+            (this._reviewRoundDay === periodKey ? Number(this._reviewRound) || 0 : 0) + 1;
+          this._reviewRoundDay = periodKey;
+          this._renderLifeLogDockReview(root);
+          /* 标签页开着的话顺手同步，免得两边显示不同的一批 */
+          this._refreshCalendarTabs();
+          return;
+        }
+        if (act === "settings") {
+          this._openSettingsModal("review");
+          return;
+        }
+        const id = target.dataset.dockRvId || "";
+        if (id) this._gotoCalItem(id);
       });
     }
 
@@ -6409,8 +6608,9 @@
       const now = Date.now();
       if (!forceRefresh && this._lifelogDockCache && this._lifelogDockCacheTime && now - this._lifelogDockCacheTime < 30000) {
         this._renderLifeLogDockList(listEl, this._lifelogDockCache);
-        /* 当前停在清单视图时一并重画：两套视图共用一份缓存，不必再查库 */
+        /* 当前停在清单 / 回顾视图时一并重画：两套视图共用一份缓存，不必再查库 */
         if (this._dockActiveView === "list") this._renderLifeLogDockListView();
+        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root);
         return;
       }
       /* 清除日期筛选并重绘周历条 */
@@ -6427,6 +6627,7 @@
         this._lifelogDockCacheTime = Date.now();
         this._renderLifeLogDockList(listEl, this._lifelogDockCache);
         if (this._dockActiveView === "list") this._renderLifeLogDockListView();
+        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root);
         /* 日历标签页也用这份缓存，顺手把它一起重绘（上面刚赋值，不会重复查询）。
            数据源选「创建的文档」时，日历会去查文档那份数据，这里同样不白跑。 */
         this._refreshCalendarTabs();
