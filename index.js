@@ -460,7 +460,13 @@
 
   /* 块属性名前缀：custom-<prefix>-<key>
      两端固定不变：custom 与 key（content / type / time / date / created / updated 共 6 个），
-     只有中间的 prefix 允许用户自定义，默认 lifelog。 */
+     只有中间的 prefix 允许用户自定义，默认 lifelog。
+     这 6 个键都会随 .sy 文档同步，所以它们的值必须是「确定性值」——
+     同一个块 + 同一份内容，在任何设备上都必须算出同一个字符串。
+     created / updated 这两个「时间戳」尤其要小心：
+     写成「本机当前时间」的话，两台设备各写一份自己的，
+     同步时就会把同一块判成「两边改成不同值」→ 整篇 Conflicted 文档。
+     怎么算才安全，见 idPrefixDateTime / recordStamp 的说明。 */
   const DEFAULT_ATTR_PREFIX = "lifelog";
 
   /* 规范化用户输入的前缀：
@@ -1101,16 +1107,54 @@
 
   const pad2 = (n) => String(n).padStart(2, "0");
 
-  const formatDateTime = (d = new Date()) =>
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
-    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-
-  const formatDate = (d = new Date()) =>
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-
   const today = () => {
     const d = new Date();
     return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  };
+
+  /* —— 多端同步的「确定性值」工具 ——
+     块属性会随 .sy 文档进入思源同步：写进 Properties 的那一刻，
+     这个值就成了「这份文档内容」的一部分。
+     两台设备对同一个块各写一份**本机时钟**算出来的值时，
+     思源的块级三方合并会判成「同一块被改成不同值」→ 没法自动合并
+     → 整篇生成 Conflicted 文档。2026-12 的多端同步冲突就是这条链：
+     手机端把同一批块写成 12:42:49，Windows 端写成 12:56:17，逐块对不上。
+
+     所以这里立一条硬规矩：**凡是会跟着文档同步的属性值，
+     都必须与本机时钟无关** —— 同一个块 + 同一份内容，
+     在任何设备上都必须算出同一个字符串。
+     下面两个函数就是这条规矩的落地：
+       idPrefixDateTime  块 ID 前缀 → 块创建时刻（ID 随文档同步，处处相同）
+       recordStamp       文档日期 + 记录时间 → 这条记录自身的发生时刻
+
+     也正因如此，这里刻意**没有**「本机墙上时钟」的时间格式化器
+     （原来有个 formatDateTime，已经删掉）：不是忘了写，是不能写。
+     要时间戳就用上面这两个确定性版本。 */
+
+  /* 块 ID（20261123131736-abcdefr）的前 14 位就是块创建时刻。
+     思源生成 ID 用的是本机时区的墙上时钟，但 ID 本身会跟着文档同步，
+     所以「从 ID 反推创建时刻」在所有设备上算出来完全一样 ——
+     比「用本机当前时间」安全得多，后者正是多端冲突的头号来源。 */
+  const idPrefixDateTime = (id) => {
+    const s = String(id == null ? "" : id).slice(0, 14);
+    if (!/^\d{14}$/.test(s)) return "";
+    return (
+      `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ` +
+      `${s.slice(8, 10)}:${s.slice(10, 12)}:${s.slice(12, 14)}`
+    );
+  };
+
+  /* 这条记录自身的发生时刻：文档日期 + 记录时间，形如 2026-11-29 20:54:00。
+     updated 属性用它当值：同一条记录在任何设备上都算出同一个字符串，
+     两端写出来一模一样 → 合并时认不出差异 → 不会生成 Conflicted 文档。
+     语义上也说得通：life-log 关心的本来就是「这件事发生在什么时候」，
+     而不是「哪台设备在几点几分写的这行字」。 */
+  const recordStamp = (date, time) => {
+    const d = String(date == null ? "" : date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return "";
+    const m = String(time == null ? "" : time).trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return `${d} 00:00:00`;
+    return `${d} ${pad2(Number(m[1]))}:${m[2]}:00`;
   };
 
   /* YYYYMMDD → YYYY-MM-DD */
@@ -1177,6 +1221,8 @@
       /* 间隔属性同步的防抖定时器（key = 文档 ID）与补写进行中的标记 */
       this._intervalSyncTimers = new Map();
       this._intervalBackfilling = false;
+      /* 时间戳归一化进行中的标记 */
+      this._normalizing = false;
       /* 文档元信息缓存：id → { date, daily } */
       this._docMeta = new Map();
       this._observers = [];
@@ -1411,6 +1457,18 @@
             .catch(() => {});
         }, 4000);
       }
+
+      /* 时间戳归一化：把历史上用「本机墙上时钟」写下的 updated 换成确定性值。
+         多端同步冲突的历史包袱（手机端 12:42:49 / Windows 端 12:56:17）
+         靠这一步一次性抹平 —— 换成记录自身的发生时刻之后，
+         两台设备算出来完全一样，各自写一次就把分歧抹平。
+         幂等：已经一致的值一个字节都不写，所以每次启动都跑也无妨
+         （不设「已处理」开关，免得开关本身写进 data.json 又变成新的分歧源）。 */
+      setTimeout(() => {
+        this._normalizeStampAttrs().catch((e) =>
+          console.warn(`${NAME}：归一化记录时间戳失败`, e)
+        );
+      }, 8000);
 
       /* Ctrl+Alt+N：打开（已开着则聚焦到）日历标签页，跟顶栏那枚日历图标同一个入口。
          为什么用命令而不是 Dock 的 hotkey —— Dock 的快捷键语义固定是「开关那个侧栏面板」，
@@ -14704,21 +14762,25 @@
         return;
       }
       const md = `${info.time} ${info.type}：${info.content}`;
-      /* setBlockAttrs 是「整体替换」不是 merge —— 要保留的属性也必须显式带上，
-         不然保存后这条记录就丢了 date / created，日历就找不到它了。
+      /* 要保留的属性一并显式带上，不然保存后这条记录就丢了 date / created，
+         日历就找不到它了。（实测 setBlockAttrs 是 merge，只写一个键不会动别的键；
+         这里仍然整套写回去，两种语义下都稳，也省得以后内核改语义时炸掉。）
          跟插件里现成的 _tagBlock 走同一条路：先 getBlockAttrs 拿旧的，
-         6 个 key 全写一遍（time/type/content/updated 用新的，date 跟 rec 一致，
-         created 从旧里取，没有就兜底用 now）。 */
+         6 个 key 全写一遍（time/type/content 用新的，date 跟 rec 一致，
+         created 从旧里取，没有就用块 ID 派生的创建时刻）。 */
       const rec = (this._lifelogDockCache || []).find((r) => r && r.id === id);
       let existing = {};
       try {
         const resp = await this._request("/api/attr/getBlockAttrs", { id: raw });
         existing = (resp && resp.data && typeof resp.data === "object") ? resp.data : {};
       } catch (e) {
-        /* getBlockAttrs 失败时走空对象；下面 created 兜底用 now */
+        /* getBlockAttrs 失败时走空对象；下面 created 用块 ID 派生值兜底 */
       }
-      const now = formatDateTime();
       const dateVal = (rec && rec.date) || existing[this._attr("date")] || "";
+      /* updated 用这条记录自身的发生时刻（文档日期 + 记录时间），不用本机时钟：
+         本机时钟在两台设备上必然不同，写进会同步的文档里，
+         同步时就会把同一块判成「两边改成不同值」→ 整篇 Conflicted 文档。 */
+      const stamp = recordStamp(dateVal, info.time);
       const saveBtn = container.querySelector("[data-cal-edit-save]");
       if (saveBtn) saveBtn.disabled = true;
       try {
@@ -14734,8 +14796,13 @@
             [this._attr("type")]: info.type,
             [this._attr("time")]: info.time,
             [this._attr("date")]: dateVal,
-            [this._attr("created")]: existing[this._attr("created")] || now,
-            [this._attr("updated")]: now,
+            [this._attr("created")]:
+              String(existing[this._attr("created")] || "") ||
+              idPrefixDateTime(raw) ||
+              stamp,
+            /* 算不出确定性时刻（日期缺失）时保留旧值，别写空 —— 空串等于删属性 */
+            [this._attr("updated")]:
+              stamp || String(existing[this._attr("updated")] || ""),
             /* 完成状态原样保留（同 _tagBlock 里那段说明）：
                编辑时间 / 类型 / 内容不该顺手把任务打回未完成。 */
             [this._attr(TASK_DONE_KEY)]: String(
@@ -14770,9 +14837,9 @@
          · 主题 / 代码片段能直接按属性选样式；
          · 记录被移动 / 复制，状态跟着块走。
 
-       写属性只带这一个键 —— setBlockAttrs 是整体替换，只传一个键会**清掉**
-       time / type / content 这些同族属性，记录会当场从日历里消失。
-       所以先 getBlockAttrs 拿全量，再把目标键改掉、整份写回去。
+       写属性带上这一族的全量 —— 先 getBlockAttrs 拿全量，再把目标键改掉、
+       整份写回去。（实测 setBlockAttrs 是 merge，只传一个键不会清掉别的键；
+       这里仍然整套写回去，两种语义下都稳。）
        清空时写空串而不是 delete：setBlockAttrs 对空值就是删属性，
        语义一致，也省得再引一个 removeBlockAttrs 接口。 */
     async _toggleTaskDone(container, blockId, done) {
@@ -14792,8 +14859,15 @@
       }
       /* 整份回写：除了完成状态，其余属性原样带上（见上面那段注释） */
       const attrs = Object.assign({}, existing, { [key]: done ? "1" : "" });
-      /* 写之前先把「上次更新」改掉，与打标 / 编辑保持同一套时间戳口径 */
-      attrs[this._attr("updated")] = formatDateTime();
+      /* 「上次更新」也用记录自身的发生时刻，不用本机时钟：
+         完成状态是用户点出来的，两端本来就可能不一致（这是用户意图，理应同步），
+         再叠一个「谁先点谁的时间戳」只会让冲突更容易发生。
+         换成确定性值之后，两端算出来一样，不会因为这个键打起来。 */
+      const stamp = recordStamp(
+        existing[this._attr("date")],
+        existing[this._attr("time")]
+      );
+      if (stamp) attrs[this._attr("updated")] = stamp;
       try {
         await this._request("/api/attr/setBlockAttrs", { id: raw, attrs });
       } catch (e) {
@@ -15838,7 +15912,7 @@
        daily 表示是否为每日笔记（带 custom-dailynote-YYYYMMDD 属性）。 */
     async _docMetaOf(docId) {
       if (!this._validId(docId)) {
-        return { date: formatDate(), daily: false, box: "", title: "" };
+        return { date: "", daily: false, box: "", title: "" };
       }
       if (this._docMeta.has(docId)) return this._docMeta.get(docId);
       /* 请求期间先占位一个 Promise；resolve 后把缓存替换成「已解析对象」，
@@ -15851,7 +15925,15 @@
         .catch((e) => {
           this._docMeta.delete(docId); /* 失败不缓存，允许下次重试 */
           console.warn(`${NAME}：读取文档属性失败`, e);
-          return { date: formatDate(), daily: false, box: "", title: "" };
+          /* 失败兜底也用「文档创建日」而不是「今天」：
+             「今天」是本机时钟，一台设备读失败、另一台读成功时，
+             两边算出的 date 不一样，同一块记录就因为这个键打起来。 */
+          return {
+            date: compactDate(String(docId).slice(0, 8)),
+            daily: false,
+            box: "",
+            title: "",
+          };
         });
       this._docMeta.set(docId, pending);
       return pending;
@@ -15860,7 +15942,7 @@
     async _fetchDocMeta(docId) {
       const created = compactDate(String(docId).slice(0, 8));
       if (!this._validId(docId)) {
-        return { date: created || formatDate(), daily: false, box: "", title: "" };
+        return { date: created, daily: false, box: "", title: "" };
       }
       /* 1. 文档属性：找 custom-dailynote-YYYYMMDD（键名或取值命中都算日记） */
       let dailyDate = "";
@@ -15892,8 +15974,11 @@
       } catch (e) {
         console.warn(`${NAME}：读取文档位置失败`, e);
       }
-      /* 3. 日期优先级：日记属性 > 标题里的日期 > 文档创建日 > 今天 */
-      const date = dailyDate || dateFromText(title) || created || formatDate();
+      /* 3. 日期优先级：日记属性 > 标题里的日期 > 文档创建日
+         不用「今天」兜底 —— 那是本机时钟：跨零点或两台设备时区不同的时候，
+         两边会算出不同日期，写进块属性就成了一次「两端改成不同值」的冲突。
+         实在判不出来就让 date 为空，_tagAttrs 会跳过这个键 —— 不写就没有分歧。 */
+      const date = dailyDate || dateFromText(title) || created;
       return { date, daily: !!dailyDate, box, title };
     }
 
@@ -15974,7 +16059,12 @@
       const docId = await this._ensureDailyNote();
       if (!docId) return null;
       const meta = await this._docMetaOf(docId);
-      return { docId, date: meta.date || formatDate() };
+      /* 兜底用日记文档自己的创建日，不用「今天」：
+         本机时钟在两台设备上可能不同，写进块属性就成了一次冲突源。 */
+      return {
+        docId,
+        date: meta.date || compactDate(String(docId).slice(0, 8)),
+      };
     }
 
     /* 创建或打开今日日记并补记 custom-dailynote 属性；失败返回空串。
@@ -16029,7 +16119,12 @@
       try {
         const meta = await this._docMetaOf(docId);
         if (meta.daily) return;
-        const compact = today();
+        /* 日记日期取文档自己的创建日期（思源日记也是这个口径），
+           不用 today()：跨零点、或者两台设备时区不同的时候，
+           today() 在两端会算出不同日期，同一个文档上就会多出一枚日记属性
+           —— 属性是跟着文档同步的，这又是一次「两端改成不同值」的冲突源。
+           文档 ID 前缀是创建时刻，随文档一起同步，两端算出来一样。 */
+        const compact = compactDate(String(docId).slice(0, 8)) || today();
         await this._request("/api/attr/setBlockAttrs", {
           id: docId,
           attrs: { [`custom-dailynote-${compact}`]: compact },
@@ -16062,18 +16157,67 @@
       return `custom-${this._attrPfx()}-${key}`;
     }
 
-    /* 判断现有属性是否已是最新，避免无意义重复写入 */
-    _isFresh(existing, info, date) {
-      return (
-        existing[this._attr("content")] === info.content &&
-        existing[this._attr("type")] === info.type &&
-        existing[this._attr("time")] === info.time &&
-        existing[this._attr("date")] === date
-      );
+    /* 这条记录应当拥有的全套块属性。
+       每一个值都必须是「同一个块 + 同一份内容，在任何设备上都算得一样」的确定性值：
+         content / type / time  来自正文，两端解析结果一致
+         date                    来自文档属性（随文档一起同步，两端一致）
+         created                 首次写入时用「块 ID 派生的创建时刻」兜底
+         updated                 记录自身的发生时刻（文档日期 + 记录时间）
+       这里任何一处改用「本机当前时间」，两台设备就会为同一块算出不同值，
+       思源做块级三方合并时判成「同一块被改成不同值」→ 整篇生成 Conflicted 文档。
+       （真实现场：手机端写 12:42:49，Windows 端写 12:56:17，同一批块全部对不上。） */
+    _tagAttrs(blockId, info, date, existing) {
+      const doneKey = this._attr(TASK_DONE_KEY);
+      const doneVal = String(existing[doneKey] == null ? "" : existing[doneKey]);
+      const createdKey = this._attr("created");
+      const stamp = recordStamp(date, info.time);
+      const attrs = {
+        [this._attr("content")]: info.content,
+        [this._attr("type")]: info.type,
+        [this._attr("time")]: info.time,
+        [this._attr("date")]: date,
+        /* created 已经有了就原样保留（那是历史事实，别覆盖）；
+           没有才用块 ID 派生的创建时刻补上 —— 不用本机时钟。
+           （老版本留下的墙上时钟值由 _normalizeStampAttrs 统一洗成块创建时刻，
+             这里保留的是已经洗过的干净值。） */
+        [createdKey]:
+          String(existing[createdKey] || "") ||
+          idPrefixDateTime(blockId) ||
+          stamp,
+        [this._attr("updated")]: stamp,
+        /* 完成状态是「用户点出来的」，不属于「从正文推导出来的」信息，
+           所以这里必须原样带上 —— 少写这一个键就等于每次重新打标
+           都把任务打回未完成。 */
+        [doneKey]: doneVal,
+      };
+      /* 算不出确定性值的键干脆不写：空串在内核那里等于「删属性」，
+         与其删掉一个好端端的属性，不如这一轮先不动它。 */
+      if (!attrs[createdKey]) delete attrs[createdKey];
+      if (!attrs[this._attr("updated")]) delete attrs[this._attr("updated")];
+      if (!attrs[this._attr("date")]) delete attrs[this._attr("date")];
+      return attrs;
+    }
+
+    /* 目标属性与现有属性是否完全一致。
+       「完全一致」= 目标里有的键，现值都逐字相同；目标里没有的键（算不出来的）
+       不参与比较（那些键这一轮不打算动）。
+       只有真的不一致才写 —— 稳定状态下打开一次文档是**零写入**，
+       两台设备也就不会为同一批块各写一份自己的值。
+       这是多端同步不冲突的第一道闸门：没有东西可写，就没有东西可冲突。 */
+    _attrsMatch(target, existing) {
+      for (const key of Object.keys(target)) {
+        const want = String(target[key] == null ? "" : target[key]);
+        const cur = existing[key] == null ? "" : String(existing[key]);
+        if (want !== cur) return false;
+      }
+      return true;
     }
 
     /* 为单个块写入或刷新属性。
-       返回 tagged（新打标）/ unchanged（已是最新）/ failed（失败）。 */
+       返回 tagged（新打标）/ unchanged（已是最新）/ failed（失败）。
+       「已是最新」的判定是**全套属性**逐键比对，不是只看正文派生的那几个：
+       updated / created 同样参与同步，只要目标值与现值有一处不同，
+       这次写入就会改动文档，两端各写一份就会在同步时打起来。 */
     async _tagBlock(blockId, info, date) {
       if (!this._validId(blockId)) return "failed";
       let existing = {};
@@ -16085,25 +16229,13 @@
       } catch (e) {
         return "failed";
       }
-      if (this._isFresh(existing, info, date)) return "unchanged";
-      const now = formatDateTime();
+      const target = this._tagAttrs(blockId, info, date, existing);
+      /* 已经一模一样 → 一个字都不写。 */
+      if (this._attrsMatch(target, existing)) return "unchanged";
       try {
-        /* 完成状态是「用户点出来的」，不属于「从正文推导出来的」信息，
-           所以这里必须原样带上 —— setBlockAttrs 是整体替换，
-           少写这一个键就等于每次重新打标都把任务打回未完成。 */
-        const doneKey = this._attr(TASK_DONE_KEY);
-        const doneVal = String(existing[doneKey] == null ? "" : existing[doneKey]);
         await this._request("/api/attr/setBlockAttrs", {
           id: blockId,
-          attrs: {
-            [this._attr("content")]: info.content,
-            [this._attr("type")]: info.type,
-            [this._attr("time")]: info.time,
-            [this._attr("date")]: date,
-            [this._attr("created")]: existing[this._attr("created")] || now,
-            [this._attr("updated")]: now,
-            [doneKey]: doneVal,
-          },
+          attrs: target,
         });
         return "tagged";
       } catch (e) {
@@ -16249,12 +16381,13 @@
       }
       /* 现有属性一次查齐（join blocks 用 root_id 圈定本文档）。
          同样要分页：只看到前 64 条的话，后面的块会被当成「本来就没有属性」，
-         于是每轮同步都重写一遍（写放大），旧值也清不掉。 */
-      /* 现有属性一次查齐（join blocks 用 root_id 圈定本文档）。
-         同样要分页：只看到前 64 条的话，后面的块会被当成「本来就没有属性」，
          于是每轮同步都重写一遍（写放大），旧值也清不掉。
-         这里连「完成状态」一起查：setBlockAttrs 是整体替换（见 _tagBlock 的说明），
-         只写间隔键会把任务打回未完成 —— 所以回写时必须把 done 原样带上。 */
+         这里连「完成状态」一起查：回写时要把它原样带上，
+         别让间隔同步顺手把任务打回未完成。
+         （setBlockAttrs 实测是 merge：只写一个键不会动别的键。
+           所以这里只写「间隔 + 完成状态」两个键，
+           不去动 content / type / date / updated —— 少写少碰，
+           也避免和别处的写入互相覆盖。） */
       const aDone = this._attr(TASK_DONE_KEY);
       const have = new Map();
       const haveDone = new Map();
@@ -16349,6 +16482,93 @@
         }
       } finally {
         this._intervalBackfilling = false;
+      }
+    }
+
+    /* ===================== 时间戳归一化（多端同步修复） ===================== */
+
+    /* 把历史上用「本机墙上时钟」写下的 updated 换成确定性值。
+
+       为什么需要这一步：老版本给同一条记录写的是**打标那台设备**的时间戳。
+       手机端 12:42:49、Windows 端 12:56:17 —— 同一块，两端值不同。
+       块属性是随 .sy 文档同步的，同步时思源做块级三方合并，
+       同一块两端改成不同值 → 合不了 → 整篇生成 Conflicted 文档。
+       换成由记录自身派生的值之后，两台设备算出来**完全一样**，
+       各自写一次就把历史分歧抹平，之后再也不会为这件事起冲突。
+
+       这个过程是幂等的：值已经一致时一个字节都不写。
+       所以没有「已归一化」开关 —— 开关本身要存进 data.json，
+       那也是一份要同步的文件，两端各写各的又会变成新的分歧源。
+       不如每次启动扫一遍，扫到没差异就什么都不做。 */
+    async _normalizeStampAttrs() {
+      if (this._normalizing) return;
+      this._normalizing = true;
+      try {
+        const aDate = this._attr("date");
+        const aTime = this._attr("time");
+        const aUpd = this._attr("updated");
+        const aCre = this._attr("created");
+        let rows = [];
+        try {
+          /* 捞这一族属性（分页取全量），只用到其中四个键。
+             为什么用 LIKE 而不是 `a.name IN (...)`：
+             内核对带 IN / OR 的语句会按「设置 → 搜索 → 搜索结果显示数」
+             截到 64 行（实测：LIMIT 500 也只回 64 行，而且 truncated 标志
+             还是 false，看不出来）；带显式 LIMIT 的单等值或 LIKE 才不被截。
+             这条坑踩过一次就够了，写在这里免得下一个人再踩。 */
+          rows = await this._sqlAll(
+            `SELECT a.block_id AS bid, a.name AS name, a.value AS value ` +
+              `FROM attributes a WHERE a.name LIKE 'custom-${this._attrPfx()}-%' ` +
+              `ORDER BY a.block_id`
+          );
+        } catch (e) {
+          return;
+        }
+        if (!rows.length) return;
+        const byBlock = new Map();
+        for (const row of rows) {
+          if (!byBlock.has(row.bid)) byBlock.set(row.bid, {});
+          byBlock.get(row.bid)[row.name] = String(
+            row.value == null ? "" : row.value
+          );
+        }
+        let fixed = 0;
+        for (const [bid, attrs] of byBlock) {
+          const target = {};
+          /* updated → 这条记录自身的发生时刻（文档日期 + 记录时间）。
+             日期 / 时间取这一块**已有**的属性（它们已经同步过去了，两端一致），
+             不重新解析正文 —— 少一个可能分叉的来源。
+             万一日期 / 时间属性缺失（老版本或手工改过），就退回「块创建时刻」：
+             反正要的是一个**确定性**值，绝不能把墙上时钟留在同步文档里。 */
+          const stamp = recordStamp(attrs[aDate], attrs[aTime]) || idPrefixDateTime(bid);
+          if (stamp && attrs[aUpd] !== stamp) target[aUpd] = stamp;
+          /* created 统一用「块 ID 派生的创建时刻」。
+             老版本写的是打标那台设备的墙上时钟 —— 同步之后两端确实一样，
+             但「一台有、一台没有」的时候（同步还没走到的那几分钟），
+             没有的那台会补一个自己的值，两边就对不上了。
+             统一改成块创建时刻（块 ID 随文档同步，处处相同），这个洞就没有了。 */
+          const created = idPrefixDateTime(bid);
+          if (created && attrs[aCre] !== created) target[aCre] = created;
+          if (!Object.keys(target).length) continue;
+          try {
+            /* 只写要改的那两个键：setBlockAttrs 是 merge（实测），
+               少写少碰 —— 也就不可能和间隔同步 / 重新打标互相覆盖。 */
+            await this._request("/api/attr/setBlockAttrs", {
+              id: bid,
+              attrs: target,
+            });
+            fixed++;
+          } catch (e) {
+            console.warn(`${NAME}：归一化块属性失败`, e);
+          }
+        }
+        if (fixed) {
+          showMessage(
+            `${NAME}：已归一化 ${fixed} 条记录的时间戳（多端同步不会再冲突）`
+          );
+        }
+      } finally {
+        this._normalizing = false;
       }
     }
 
