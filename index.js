@@ -198,7 +198,7 @@
     { value: "review", label: "回顾", blocks: ["reviewCard", "reviewFoot"] },
   ];
   const BOARD_TAB_VALUES = BOARD_TABS.map((t) => t.value);
-  /* 工作台三张「类型」卡**各自的默认周期**（卡头那颗 pill 的初值）。
+  /* 工作台两张「类型」卡**各自的默认周期**（卡头那颗 pill 的初值）。
      用户在卡上按过 pill 之后就看他选的，按「今」或顶栏「今天」复位到这里。
      集中在一处是有原因的：这个字面量原本散在三个地方（构造函数初始化、
      卡片的「今」、顶栏的「今天」），改一处漏一处就会出现
@@ -1246,7 +1246,7 @@
          BOARD_CARD_PERIOD_DEFAULT。与统计视图「时长统计」那套局部周期同款：
            period = "board"（跟工作台那段滚动的一年）/ "day" / "week" / "month" / "year"；
            anchor = null 时跟着工作台窗口的右端，卡上翻过页才钉住自己那一段。
-         时间轴那张只给日 / 周 / 月三档（它天生是单日的图）。 */
+          时间轴那张只给日 / 周 / 月三档（它天生是单日的图）。 */
       this._calTabBoardDurPeriod = BOARD_CARD_PERIOD_DEFAULT.dur;
       this._calTabBoardDurAnchor = null;
       this._calTabBoardTlPeriod = BOARD_CARD_PERIOD_DEFAULT.tl;
@@ -4025,8 +4025,8 @@
       return { from: this._calKey(d), to, days: BOARD_SPAN_DAYS };
     }
 
-    /* 工作台那张「过去一年」的右端（Date）。三张「类型」卡在锚点没定过时
-       就锚在它上面，所以顶栏翻页时三张卡跟着一起挪。 */
+    /* 工作台那张「过去一年」的右端（Date）。两张「类型」卡在锚点没定过时
+       就锚在它上面，所以顶栏翻页时两张卡跟着一起挪。 */
     _boardWindowEndDate() {
       const w = this._boardWindow();
       return new Date(`${w.to}T00:00:00`);
@@ -4039,7 +4039,11 @@
        它那套 *_calTabBoardType* 状态也一并删了 —— 想恢复就把状态、卡片、
        BOARD_TABS 里的 "typeCount" 一起加回来。） */
     _boardCardField(scope) {
-      return scope === "dur" ? "Dur" : scope === "tl" ? "Tl" : "Type";
+      return scope === "dur"
+        ? "Dur"
+        : scope === "tl"
+          ? "Tl"
+          : "Type";
     }
 
     /* 工作台这几张卡各自的窗口：近一年 / 日 / 周 / 月 / 年 ——
@@ -6456,7 +6460,7 @@
                     <span class="north-dock-rv-meta">${
                       /* 与工作台一致：只给已完成的任务画一枚勾，不做可点方框 ——
                          回顾是"回看"，不是"待办" */
-                      isTask && done ? this._taskCheckSvg("north-dock-rv-tick", 10) : ""
+                      isTask && done ? this._taskCheckSvg("north-dock-rv-tick", 12) : ""
                     }<span class="north-dock-rv-type">${escapeHtml(
                       r.type || ""
                     )}</span><span class="north-dock-rv-time">${escapeHtml(
@@ -10115,10 +10119,11 @@
       /* 合并进来的「记录统计」那一整套区块（原「统计」段位）：
          一次算完，块级 HTML 直接铺在下面 —— 它们的事件处理器都挂在
          _bindCalendarTab 上、不判断当前是哪个视图，所以搬过来照样能点。
-         注意：**所有块都照算**，只是按当前分类决定铺哪几张。
-         算全量是有意的 —— 这些块共享同一批中间量（周期、锚点、按天/按月计数），
-         只算当前分类那几张反而要按分类重算一遍，而且切分类时还要重新走一遍
-         _habitYearData / _statsTypeDurations 这些缓存之外的步骤。 */
+         注意：**这些块都照算**，只是按当前分类决定铺哪几张。
+          算全量是有意的 —— 这些块共享同一批中间量（周期、锚点、按天/按月计数），
+          只算当前分类那几张反而要按分类重算一遍，而且切分类时还要重新走一遍
+          _habitYearData / _statsTypeDurations 这些缓存之外的步骤。
+          （每张卡都照算 —— 没有哪一块是"只在它自己那栏才算"的。） */
       const stats = this._buildStatsParts();
       /* 当前分类。越界 / 没设过（老会话、程序化跳转）一律回默认 ——
          BOARD_TABS 以后增删分类也不会把状态卡在空的分类上。 */
@@ -10802,7 +10807,7 @@
          用时走统计视图那套口径（_statsTypeDurations），只放悬停气泡里 ——
          行上留条数与占比就够读了。顶栏筛了类型就只剩筛中的那些，
          所以「看哪个类型更重」和「只看某一个」两件事在同一屏里连得起来。 */
-      /* 这一段里的记录（跟顶栏类型筛选走）。下面三张「类型」卡各看各的一段 ——
+      /* 这一段里的记录（跟顶栏类型筛选走）。下面两张「类型」卡各看各的一段 ——
          默认都是工作台那段滚动的一年，卡上切了周期才各看各的；
          所以这里只备好「按一段取记录」的小工具，不再预先算一份窗口内的数。 */
       const recsIn = (from, to) =>
@@ -13873,7 +13878,7 @@
         /* —— 表格视图工具行：筛选面板开合 / 面板里的 chips / 清除 / 清空搜索。
            类型 chips 写的是共用的 _calTabTypeFilter（与工具栏那份同步），
            时间 chips 是单选（再点一次选中的就回到「全部」）。 —— */
-        /* —— 工作台三张「类型」卡的卡头控件：周期 pill / 翻页 / 「今」。
+        /* —— 工作台两张「类型」卡的卡头控件：周期 pill / 翻页 / 「今」。
            与统计视图「时长统计」那套局部周期同款：切换只换粒度、翻页只挪
            这张卡自己的锚点，互不干扰，也不碰顶栏那段窗口。 —— */
         /* —— 工作台的页内分类 ——
