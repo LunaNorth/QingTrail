@@ -665,23 +665,31 @@
     { value: "3", label: "3 条" },
     { value: "5", label: "5 条" },
   ];
+  const REVIEW_COUNT_MIN = 1;
+  const REVIEW_COUNT_MAX = 30;
   const DEFAULT_REVIEW_COUNT = 3;
   const normReviewCount = (value) => {
     const n = Math.round(Number(value));
-    return REVIEW_COUNT_OPTIONS.some((o) => Number(o.value) === n)
-      ? n
-      : DEFAULT_REVIEW_COUNT;
+    if (!Number.isFinite(n)) return DEFAULT_REVIEW_COUNT;
+    return Math.min(REVIEW_COUNT_MAX, Math.max(REVIEW_COUNT_MIN, n));
   };
   const REVIEW_SCOPE_OPTIONS = [
     { value: "1y", label: "近一年" },
     { value: "3y", label: "近三年" },
     { value: "all", label: "全部" },
+    { value: "custom", label: "自定义" },
   ];
   const DEFAULT_REVIEW_SCOPE = "all";
   const normReviewScope = (value) =>
     REVIEW_SCOPE_OPTIONS.some((o) => o.value === value)
       ? value
       : DEFAULT_REVIEW_SCOPE;
+  const DEFAULT_REVIEW_SCOPE_DAYS = 365;
+  const normReviewScopeDays = (value) => {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return DEFAULT_REVIEW_SCOPE_DAYS;
+    return Math.min(36500, Math.max(1, n));
+  };
   /* 回顾周期：多久换一批。
        日 / 三日 / 周 / 月 —— 换的是"这一批什么时候翻页"，不是"回顾哪段时间"
        （后者是下面的「回顾范围」）。两件事分开，才有「每天翻一批近三年的旧账」
@@ -693,12 +701,23 @@
     { value: "3d", label: "每三天" },
     { value: "week", label: "每周" },
     { value: "month", label: "每月" },
+    { value: "custom", label: "自定义" },
   ];
   const DEFAULT_REVIEW_CADENCE = "day";
   const normReviewCadence = (value) =>
     REVIEW_CADENCE_OPTIONS.some((o) => o.value === value)
       ? value
       : DEFAULT_REVIEW_CADENCE;
+  const DEFAULT_REVIEW_CADENCE_DAYS = 7;
+  const normReviewCadenceDays = (value) => {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return DEFAULT_REVIEW_CADENCE_DAYS;
+    return Math.min(365, Math.max(1, n));
+  };
+  /* 推荐组合：不写死成默认值 —— 默认值要照顾"第一次打开就能用"，
+     推荐值则是给大多数人的一个平衡点（3 条 / 每周 / 全部）。
+     用户点「使用推荐」才套用，不会覆盖已经调过的配置。 */
+  const REVIEW_RECOMMENDED = { count: 3, cadence: "week", scope: "all" };
   /* 「月-日」→ 一年中的第几天（按平年算，只用来比"同期"，
      闰年多出来的 2 月 29 日落到 3 月 1 日那天，不影响判断）。 */
   const MD_DAYS = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -1317,6 +1336,10 @@
       this._calTabTableSearch = "";
       this._calTabTableTimeFilter = "";
       this._calTabTableFilterOpen = false;
+      /* 回顾里被展开全文的那几条（按记录 id 存）。只活在内存里：
+         换一批 / 重绘都保留，重启插件回到默认的三行摘要。
+         侧栏与工作台共用这一份 —— 同一批数据换个入口看，展开状态没道理各记一份。 */
+      this._reviewExpanded = new Set();
       /* 习惯「范围」的自绘日历弹层：哪个日期字段开着（"" = 都关着）、
          弹层正在浏览的月份（Date，1 号）—— 重绘后据此恢复。 */
       this._calTabHabitRangePick = "";
@@ -1354,6 +1377,9 @@
       this._typesDirty = false;
       /* 挂在 body 上的「设置」弹窗（左侧导航 + 右侧内容），卸载时需手动回收 */
       this._settingsModal = null;
+      /* 回顾单项设置弹窗的关闭函数：卸载时要连文档级监听一起摘掉，
+         只 remove() 节点会留下还在指向旧实例的 ESC / 拖拽监听 */
+      this._reviewSettingsClose = null;
     }
 
     async onload() {
@@ -1435,6 +1461,8 @@
       this.data.reviewCount = normReviewCount(this.data.reviewCount);
       this.data.reviewScope = normReviewScope(this.data.reviewScope);
       this.data.reviewCadence = normReviewCadence(this.data.reviewCadence);
+      this.data.reviewCadenceDays = normReviewCadenceDays(this.data.reviewCadenceDays);
+      this.data.reviewScopeDays = normReviewScopeDays(this.data.reviewScopeDays);
       /* Dock 侧边栏显示：默认关闭，用户自行决定是否在思源侧栏显示 LifeLog 面板 */
       this.data.dockVisible = this.data.dockVisible === true;
       /* 生成「块属性 到 --tt-c」的样式映射 */
@@ -1590,6 +1618,16 @@
       if (this._metricModal) {
         this._metricModal.remove();
         this._metricModal = null;
+      }
+      /* 回顾设置弹窗同样挂在 body 上，不回收会在插件重载后留下僵尸窗口；
+         走 close(true) 是为了把 mousemove / mouseup / keydown 一并摘掉 */
+      if (this._reviewSettingsClose) {
+        try {
+          this._reviewSettingsClose(true);
+        } catch (e) {}
+      } else if (this._reviewSettingsModal) {
+        this._reviewSettingsModal.remove();
+        this._reviewSettingsModal = null;
       }
       /* 同理回收「设置」弹窗（同样挂在 body 上） */
       if (this._settingsModal) {
@@ -2127,10 +2165,10 @@
       }
 
       /* —— 回顾设置：工作台「回顾」分类 + 侧栏「回顾」页签，两处共用同一套规则 ——
-         三个开关各管一件事，互不牵连：
-           开关 —— 整张卡片 / 整个页签在不在（关掉就彻底不渲染，不留空壳）；
-           条数 —— 一次挑几条（1 / 3 / 5，默认 3）；
-           范围 —— 从多长的历史里挑（近一年 / 近三年 / 全部）。
+         开关管整张卡片 / 整个页签在不在；下面三行各管一项规则。
+         每行右侧显示当前值，点它才打开**这一项**的弹窗 ——
+         三项塞进同一个弹窗时，只想改条数也得先看完周期和范围，反而不清楚。
+         弹窗顶部放该项的推荐值，下面再给预设与自定义。
          改动只重绘已打开的日历标签页与侧栏回顾页，不重查数据库 —— 回顾读的是
          同一份缓存，池子变窄只是换个筛法。 */
       if (reviewCard) {
@@ -2149,56 +2187,54 @@
             },
           })
         );
-        reviewCard.appendChild(
-          this._buildRow({
-            title: "每次条数",
-            desc: "一次回顾几条记录。",
-            controlType: "select",
-            options: REVIEW_COUNT_OPTIONS,
-            value: String(this._reviewCount()),
-            onChange: (v) => {
-              this.data.reviewCount = normReviewCount(v);
-              this._persist("保存回顾条数");
-              this._refreshCalendarTabs();
-              this._refreshDockReview();
-            },
-          })
-        );
-        reviewCard.appendChild(
-          this._buildRow({
-            title: "回顾周期",
-            desc: "多久换一批。「每周」就是这一周固定看同一批，下周自动翻新；想提前换就点「换一批」。",
-            controlType: "select",
-            options: REVIEW_CADENCE_OPTIONS,
-            value: this._reviewCadence(),
-            onChange: (v) => {
-              this.data.reviewCadence = normReviewCadence(v);
-              this._persist("保存回顾周期");
-              this._refreshCalendarTabs();
-              this._refreshDockReview();
-            },
-          })
-        );
-        reviewCard.appendChild(
-          this._buildRow({
-            title: "回顾范围",
-            desc: "从多长的历史里挑。「全部」会把很久以前的记录也翻出来。",
-            controlType: "select",
-            options: REVIEW_SCOPE_OPTIONS,
-            value: this._reviewScope(),
-            onChange: (v) => {
-              this.data.reviewScope = normReviewScope(v);
-              this._persist("保存回顾范围");
-              this._refreshCalendarTabs();
-              this._refreshDockReview();
-            },
-          })
-        );
+        const countRow = this._buildRow({
+          title: "每次条数",
+          desc: "一次回顾几条记录。",
+          controlType: "picker",
+          buttonText: `${this._reviewCount()} 条`,
+          onClick: () => this._openReviewSettingsModal("count"),
+        });
+        countRow.dataset.reviewSettingRow = "count";
+        reviewCard.appendChild(countRow);
+        const cadenceRow = this._buildRow({
+          title: "回顾周期",
+          desc: "多久换一批。「每周」就是这一周固定看同一批，下周自动刷新；想提前换就点「换一批」。",
+          controlType: "picker",
+          buttonText: this._reviewCadenceLabel(),
+          onClick: () => this._openReviewSettingsModal("cadence"),
+        });
+        cadenceRow.dataset.reviewSettingRow = "cadence";
+        reviewCard.appendChild(cadenceRow);
+        const rangeRow = this._buildRow({
+          title: "回顾范围",
+          desc: "从多长的历史里挑。「全部」会把很久以前的记录也翻出来。",
+          controlType: "picker",
+          buttonText: this._reviewScopeLabel(),
+          onClick: () => this._openReviewSettingsModal("scope"),
+        });
+        rangeRow.dataset.reviewSettingRow = "scope";
+        reviewCard.appendChild(rangeRow);
       }
 
       /* 挂载时拉取笔记本列表（传 container 让刷新落在自己这一份上，
          设置面板在设置弹窗中复用（仅此一处）；各自刷新各自那份，不互相抢 this.notebookCddl） */
       this._refreshNotebooks(container);
+    }
+
+    /* 把三行右侧的当前值刷成最新配置。按标记批量更新，
+       不依赖某一份实例（设置弹窗重开、侧栏复用都走这里）。 */
+    _syncReviewSettingsRows() {
+      if (typeof document === "undefined") return;
+      const values = {
+        count: `${this._reviewCount()} 条`,
+        cadence: this._reviewCadenceLabel(),
+        scope: this._reviewScopeLabel(),
+      };
+      document.querySelectorAll("[data-review-setting-row]").forEach((row) => {
+        const key = row.dataset.reviewSettingRow;
+        const valueEl = row.querySelector(".tt-row__picker-value");
+        if (valueEl && values[key]) valueEl.textContent = values[key];
+      });
     }
 
     /* 任务设置的芯片区：候选 = 数据里出现过的类型 + 已在任务名单里的类型，
@@ -2838,6 +2874,19 @@
         btn.className = "tt-row__button";
         btn.type = "button";
         btn.textContent = buttonText || "管理";
+        if (typeof onClick === "function") {
+          btn.addEventListener("click", onClick);
+        }
+        right.appendChild(btn);
+      } else if (controlType === "picker") {
+        /* 设置行的「当前值 + 下拉箭头」：长得像下拉，点开却是这一项自己的弹窗。
+           选项多、还要带自定义输入时，原生下拉装不下，弹窗才有地方讲清楚。 */
+        const btn = document.createElement("button");
+        btn.className = "tt-row__picker";
+        btn.type = "button";
+        btn.innerHTML = `<span class="tt-row__picker-value">${escapeHtml(
+          buttonText || ""
+        )}</span><svg class="tt-row__picker-arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
         if (typeof onClick === "function") {
           btn.addEventListener("click", onClick);
         }
@@ -3672,6 +3721,32 @@
       return normReviewCadence(this.data && this.data.reviewCadence);
     }
 
+    /* 自定义周期：每 N 天换一批（仅 cadence === "custom" 时生效） */
+    _reviewCadenceDays() {
+      return normReviewCadenceDays(this.data && this.data.reviewCadenceDays);
+    }
+
+    /* 自定义范围：往回看 N 天（仅 scope === "custom" 时生效） */
+    _reviewScopeDays() {
+      return normReviewScopeDays(this.data && this.data.reviewScopeDays);
+    }
+
+    /* 三项各自的人话标签：设置行右侧、弹窗标题与摘要共用，
+       避免「每周 / 每 10 天」这类文案散落在三处各写一份。 */
+    _reviewCadenceLabel() {
+      const cadenceMap = { day: "每天", "3d": "每三天", week: "每周", month: "每月" };
+      return this._reviewCadence() === "custom"
+        ? `每 ${this._reviewCadenceDays()} 天`
+        : cadenceMap[this._reviewCadence()] || "每天";
+    }
+
+    _reviewScopeLabel() {
+      const scopeMap = { "1y": "近一年", "3y": "近三年", all: "全部" };
+      return this._reviewScope() === "custom"
+        ? `近 ${this._reviewScopeDays()} 天`
+        : scopeMap[this._reviewScope()] || "全部";
+    }
+
     /* 当前这一批所属的周期。
        返回的 key 同时干两件事：当随机种子的一部分（同周期同一批稳定），
        以及判断"换批序号该不该归零"（周期变了就归零）。
@@ -3719,6 +3794,26 @@
           todayKey,
         };
       }
+      if (cadence === "custom") {
+        /* 自定义：每 N 天一个滚动块，按「距 1970 的天数 / N」分块。
+           不跟自然日 / 周 / 月对齐 —— 用户填的是"每几天换一批"，
+           对齐到自然周反而会让最后一块忽长忽短。 */
+        const n = this._reviewCadenceDays();
+        const epoch = Math.floor(
+          Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000
+        );
+        const idx = Math.floor(epoch / n);
+        const start = new Date(today);
+        start.setDate(start.getDate() - (epoch - idx * n));
+        const end = new Date(start);
+        end.setDate(end.getDate() + n - 1);
+        return {
+          key: `cd${n}-${idx}`,
+          label: `每 ${n} 天 · ${md(start)} - ${md(end)}`,
+          unit: `${n} 天`,
+          todayKey,
+        };
+      }
       return { key: `d${todayKey}`, label: `今天 · ${md(today)}`, unit: "天", todayKey };
     }
 
@@ -3743,6 +3838,10 @@
       if (scope === "1y" || scope === "3y") {
         const from = new Date(now);
         from.setFullYear(from.getFullYear() - (scope === "1y" ? 1 : 3));
+        fromKey = this._calKey(from);
+      } else if (scope === "custom") {
+        const from = new Date(now);
+        from.setDate(from.getDate() - this._reviewScopeDays());
         fromKey = this._calKey(from);
       }
       const pool = all.filter((r) => {
@@ -3855,6 +3954,96 @@
       return { picks: picked, todayKey, poolSize: pool.length, period };
     }
 
+    /* 回顾池的类型构成：把「回顾范围」里的旧记录按类型数一遍。
+       不统计当前抽到的三五条 —— 那几条太少，环形图会变成"这一批恰好是
+       什么类型"，而不是"我的旧记录都写了些什么"。这里用整个候选池，
+       和工作台「类型分布」是同一套读法，但口径固定在回顾池上。 */
+    _reviewTypeMix(ignoreScreen) {
+      const { pool } = this._reviewPool(ignoreScreen);
+      const counts = new Map();
+      (pool || []).forEach((r) => {
+        if (!r) return;
+        const name = String(r.type || "").trim() || "未分类";
+        counts.set(name, (counts.get(name) || 0) + 1);
+      });
+      const rows = Array.from(counts.entries())
+        .map(([name, cnt]) => ({
+          name,
+          cnt,
+          color: this._colorOf(name) || DEFAULT_TYPE_COLOR,
+        }))
+        .sort(
+          (a, b) =>
+            b.cnt - a.cnt || a.name.localeCompare(b.name, "zh-CN")
+        );
+      return { rows, total: pool.length };
+    }
+
+    /* 回顾里的紧凑环形图：左边一圈占比，右边类型图例。
+       类型太多时只列前几类，其余并成「其他」—— 图例是拿来扫一眼的，
+       不是把类型管理表原样搬过来；悬停仍能看到每一类的真实条数。
+       compact = true 给侧栏用：圆更小、图例单列（窄栏两列会把名字截断）。 */
+    _reviewMixHtml(ignoreScreen, compact) {
+      const { rows, total } = this._reviewTypeMix(ignoreScreen);
+      if (!total || !rows.length) return "";
+      const keep = compact ? 4 : 5;
+      let shown = rows.slice(0, keep);
+      const rest = rows.slice(keep);
+      if (rest.length) {
+        shown = shown.concat({
+          name: `其他 ${rest.length} 类`,
+          cnt: rest.reduce((s, t) => s + t.cnt, 0),
+          color: "var(--b3-theme-on-surface-light)",
+        });
+      }
+      const S = 96;
+      const C = S / 2;
+      const R = 36;
+      const CIRC = 2 * Math.PI * R;
+      const gap = shown.length > 1 ? 2 : 0;
+      let acc = 0;
+      const segs = shown
+        .map((t) => {
+          const frac = t.cnt / total;
+          const len = Math.max(0, frac * CIRC - gap);
+          const seg = `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="${escapeHtml(
+            t.color
+          )}" stroke-width="12" stroke-dasharray="${len.toFixed(2)} ${(
+            CIRC - len
+          ).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(
+            2
+          )}" data-tip="${escapeHtml(
+            `${t.name} · ${t.cnt} 条 · ${(frac * 100).toFixed(1)}%`
+          )}"></circle>`;
+          acc += frac * CIRC;
+          return seg;
+        })
+        .join("");
+      const legend = shown
+        .map((t) => {
+          const pct = ((t.cnt / total) * 100).toFixed(1);
+          return `<span class="north-rv-mix-item" data-tip="${escapeHtml(
+            `${t.name} · ${t.cnt} 条 · ${pct}%`
+          )}"><i style="background:${escapeHtml(
+            t.color
+          )}"></i><span class="north-rv-mix-name">${escapeHtml(
+            t.name
+          )}</span><span class="north-rv-mix-pct">${pct}%</span></span>`;
+        })
+        .join("");
+      return `<div class="north-rv-mix${
+        compact ? " north-rv-mix-compact" : ""
+      }">
+            <div class="north-rv-mix-donut" role="img" aria-label="回顾池类型占比">
+                <svg viewBox="0 0 ${S} ${S}">
+                    <g transform="rotate(-90 ${C} ${C})">${segs}</g>
+                </svg>
+                <div class="north-rv-mix-center"><b>${total}</b><span>条</span></div>
+            </div>
+            <div class="north-rv-mix-legend">${legend}</div>
+        </div>`;
+    }
+
     /* 「回顾足迹」那张卡：把候选池按年分桶，画成一组柱。
        为什么值得单开一张，而不是再列一遍记录：上面那张是**随机翻到的几条**，
        这张说的是**池子本身长什么样** —— 哪几年写得勤、哪几年几乎空着。
@@ -3940,6 +4129,86 @@
       return `${diff} 年前`;
     }
 
+    /* 回顾条目是否展开全文。侧栏与工作台共用同一份状态（按记录 id 记）。 */
+    _isReviewExpanded(id) {
+      return !!(
+        id &&
+        this._reviewExpanded instanceof Set &&
+        this._reviewExpanded.has(String(id))
+      );
+    }
+
+    /* 切换某条回顾的展开 / 收起。返回切换后的状态。 */
+    _toggleReviewExpanded(id) {
+      const key = String(id || "");
+      if (!key) return false;
+      if (!(this._reviewExpanded instanceof Set)) this._reviewExpanded = new Set();
+      if (this._reviewExpanded.has(key)) this._reviewExpanded.delete(key);
+      else this._reviewExpanded.add(key);
+      return this._reviewExpanded.has(key);
+    }
+
+    /* 展开 / 收起后只改对应条目的 DOM，不整页重绘 ——
+       重绘会把滚动位置带回顶部，侧栏和工作台都会“跳一下”。
+       侧栏与工作台可能同时开着，所以按记录 id 把两处一起同步。 */
+    _syncReviewExpandedDom(id) {
+      const key = String(id || "");
+      if (!key || typeof document === "undefined") return;
+      const expanded = this._isReviewExpanded(key);
+      document.querySelectorAll("[data-review-item]").forEach((item) => {
+        if (String(item.getAttribute("data-review-id") || "") !== key) return;
+        item.classList.toggle("is-expanded", expanded);
+        const toggle = item.querySelector("[data-review-toggle]");
+        if (toggle) {
+          toggle.textContent = expanded ? "收起" : "展开全文";
+          toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        }
+      });
+    }
+
+    /* 只给「真的被截断」的条目露出「展开全文」。
+       内容三行以内就不该多出一行按钮；展开后按钮要留着，变成「收起」。 */
+    _syncReviewOverflow(root) {
+      if (!root || typeof root.querySelectorAll !== "function") return;
+      const measure = () => {
+        root.querySelectorAll("[data-review-text]").forEach((text) => {
+          const item = text.closest("[data-review-item]");
+          if (!item) return;
+          if (item.classList.contains("is-expanded")) {
+            item.classList.add("is-expandable");
+            return;
+          }
+          /* 标签页 / 侧栏在后台时高度是 0，量不出有没有截断 ——
+             这时先不挂按钮，等容器真正可见、有了尺寸再量一次。 */
+          const measurable = text.clientHeight > 0;
+          const clipped = measurable && text.scrollHeight > text.clientHeight + 1;
+          item.classList.toggle("is-expandable", clipped);
+        });
+      };
+      measure();
+      /* 每个容器只挂一个观察器（不是每条正文各挂一个）：
+         后台标签页 / 收起的侧栏宽度高度为 0，等它展开时补量一次；
+         容器被 innerHTML 换掉或卸载时自行断开，不留悬挂监听。 */
+      if (root._reviewRO === true) return;
+      if (typeof ResizeObserver !== "function") {
+        /* 环境不支持：标记一下，别在每次重绘时反复尝试。 */
+        root._reviewRO = true;
+        return;
+      }
+      if (root._reviewRO) return;
+      const ro = new ResizeObserver(() => {
+        if (!root.isConnected) {
+          ro.disconnect();
+          if (root._reviewRO === ro) root._reviewRO = null;
+          return;
+        }
+        if (root.clientHeight <= 0) return;
+        measure();
+      });
+      root._reviewRO = ro;
+      ro.observe(root);
+    }
+
     /* 渲染「回顾」卡。
        关掉开关时不再返回空串 —— 它现在是工作台的一个分类，
        整页空着会像坏了；给一张说明卡，顺手把入口指到设置里。 */
@@ -3953,11 +4222,18 @@
         </div>`;
       }
       const { picks, poolSize, period } = this._reviewPicks();
-      const head = `<div class="north-caltab-board-cardhead">
+      const head = `<div class="north-caltab-board-cardhead north-caltab-board-cardhead-ctl">
             <span class="north-caltab-board-cardtitle">回顾</span>
-            <span class="north-caltab-board-cardsub">${
-              poolSize ? `${escapeHtml(period.label)} · 共 ${poolSize} 条旧记录` : "还没有可回顾的记录"
-            }</span>
+            <span class="north-caltab-board-headctl">
+                <span class="north-caltab-board-cardsub">${
+                  poolSize ? `${escapeHtml(period.label)} · 共 ${poolSize} 条旧记录` : "还没有可回顾的记录"
+                }</span>
+                ${
+                  poolSize
+                    ? `<button class="north-caltab-board-todaymini north-rv-next" type="button" data-caltab-act="reviewnext" data-tip="同一周期内再抽一批旧记录">换一批</button>`
+                    : ""
+                }
+            </span>
         </div>`;
       if (!picks.length) {
         /* 空态分两种：一条旧记录都没有，和"有记录但被筛 / 被范围排掉了"。
@@ -3977,11 +4253,14 @@
           const color = this._calRecordColor(r) || DEFAULT_TYPE_COLOR;
           const isTask = this._isTaskRecord(r);
           const done = !!r.done;
-          return `<button class="north-caltab-review-item${
+          const content = this._brToSpace(r.content);
+          const expanded = this._isReviewExpanded(r.id);
+          const id = escapeHtml(r.id || "");
+          return `<div class="north-caltab-review-item${
             done ? " is-done" : ""
-          }" type="button" style="--tt-c:${escapeHtml(color)}" data-caltab-act="reviewopen" data-cal-id="${escapeHtml(
-            r.id || ""
-          )}" data-tip="${escapeHtml(
+          }${expanded ? " is-expanded" : ""}" role="button" tabindex="0" style="--tt-c:${escapeHtml(
+            color
+          )}" data-review-item data-review-id="${id}" data-caltab-act="reviewopen" data-cal-id="${id}" data-tip="${escapeHtml(
             `${r.date} ${r.time || ""} · ${r.type || ""}`
           )}">
                 <span class="north-caltab-review-date">
@@ -4000,23 +4279,23 @@
                       r.type || ""
                     )}</span><span class="north-caltab-review-time">${escapeHtml(
                       r.time || ""
-                    )}</span></span>
-                    <span class="north-caltab-review-text">${escapeHtml(
-                      this._brToSpace(r.content)
+                    )}</span><button class="north-caltab-review-open" type="button" data-review-open="${id}" data-tip="打开原文">打开原文</button></span>
+                    <span class="north-caltab-review-text" data-review-text>${escapeHtml(
+                      content
                     )}</span>
+                    <span class="north-caltab-review-actions">
+                        <button class="north-caltab-review-toggle" type="button" data-review-toggle="${id}" aria-expanded="${
+                          expanded ? "true" : "false"
+                        }">${expanded ? "收起" : "展开全文"}</button>
+                    </span>
                 </span>
-            </button>`;
+            </div>`;
         })
         .join("");
       return `<div class="north-caltab-board-card north-caltab-review">
             ${head}
+            ${this._reviewMixHtml(false, false)}
             <div class="north-caltab-review-list">${rows}</div>
-            <div class="north-caltab-review-foot">
-                <span class="north-caltab-review-hint">每${escapeHtml(
-                  period.unit
-                )}固定这一批 · 想看别的就换一批</span>
-                <button class="north-caltab-board-todaymini" type="button" data-caltab-act="reviewnext">换一批</button>
-            </div>
         </div>`;
     }
 
@@ -5107,6 +5386,316 @@
       this._metricModal = modal;
     }
 
+    /* 回顾规则的单项设置弹窗。
+       设置页三行各管一项，点哪一行只开哪一项 —— 把三项塞进同一个弹窗时，
+       只想改条数也得先看完周期和范围，反而找不到重点。
+       每层都把**这一项的推荐值**放在最上面：多数人点一下就走；
+       下面才是预设与自定义。改动即时生效、不用再点保存。
+       弹窗复用 .tt-modal 骨架（拖拽 / ESC / 点遮罩关闭）。 */
+    _openReviewSettingsModal(kind) {
+      const KINDS = {
+        count: {
+          title: "每次条数",
+          recLabel: "3 条",
+          recDesc: "一次三条刚好扫完，不至于一屏塞满，也不会看完就忘。",
+          summary: () => `${this._reviewCount()} 条`,
+          recommended: () => this._reviewCount() === REVIEW_RECOMMENDED.count,
+        },
+        cadence: {
+          title: "回顾周期",
+          recLabel: "每周",
+          recDesc: "每周换一批不打扰；这一周固定看同一批，想提前换就点「换一批」。",
+          summary: () => this._reviewCadenceLabel(),
+          recommended: () =>
+            this._reviewCadence() === REVIEW_RECOMMENDED.cadence,
+        },
+        scope: {
+          title: "回顾范围",
+          recLabel: "全部历史",
+          recDesc: "池子取全部，才不会漏掉更早的记录；范围窄了，很多旧账根本抽不到。",
+          summary: () => this._reviewScopeLabel(),
+          recommended: () => this._reviewScope() === REVIEW_RECOMMENDED.scope,
+        },
+      };
+      const cfg = KINDS[kind] || KINDS.count;
+      kind = KINDS[kind] ? kind : "count";
+      if (this._reviewSettingsModal) {
+        /* 有 close 就交给它收（连监听一起摘）；没有才退回裸移除 */
+        if (this._reviewSettingsClose) {
+          this._reviewSettingsClose(true);
+        } else {
+          this._reviewSettingsModal.remove();
+          this._reviewSettingsModal = null;
+        }
+      }
+      const modal = document.createElement("div");
+      modal.className = "tt-modal";
+      modal.innerHTML = `
+        <div class="tt-modal__backdrop"></div>
+        <div class="tt-modal__panel north-rvs north-rvs--single">
+          <div class="tt-modal__header">
+            <span class="tt-modal__header-title">${escapeHtml(cfg.title)}</span>
+            <button class="tt-modal__close" type="button" aria-label="关闭">×</button>
+          </div>
+          <div class="tt-modal__body"></div>
+        </div>
+      `;
+      const body = modal.querySelector(".tt-modal__body");
+      const panel = modal.querySelector(".tt-modal__panel");
+      const header = modal.querySelector(".tt-modal__header");
+
+      /* 推荐卡：只推荐当前这一项，点一下套用 */
+      const rec = document.createElement("div");
+      rec.className = "north-rvs-rec";
+      rec.innerHTML = `
+        <div class="north-rvs-rec-main">
+            <span class="north-rvs-rec-badge">推荐</span>
+            <span class="north-rvs-rec-title">${escapeHtml(cfg.recLabel)}</span>
+            <span class="north-rvs-rec-desc">${escapeHtml(cfg.recDesc)}</span>
+        </div>
+        <button class="north-rvs-rec-btn" type="button">使用推荐</button>
+      `;
+      body.appendChild(rec);
+
+      /* 实时摘要：改任何一项都立刻反映，用户不用自己拼三个值 */
+      const summary = document.createElement("div");
+      summary.className = "north-rvs-summary";
+      body.appendChild(summary);
+
+      const fields = document.createElement("div");
+      fields.className = "north-rvs-fields";
+      body.appendChild(fields);
+
+      /* 「自定义」是不是用户主动点开的。点开后就保持输入框可见，
+         直到重新选一个预设值 —— 否则 sync() 会因为"当前值仍是预设"又把它藏回去。 */
+      let customOpen = false;
+      const sync = () => {
+        const isRec = cfg.recommended();
+        summary.innerHTML = `当前：<b>${escapeHtml(cfg.summary())}</b>${
+          isRec
+            ? '<span class="north-rvs-summary-tag">推荐值</span>'
+            : ""
+        }`;
+        rec.classList.toggle("is-active", isRec);
+        let current = "";
+        if (kind === "count") {
+          const count = this._reviewCount();
+          const preset = REVIEW_COUNT_OPTIONS.some(
+            (o) => Number(o.value) === count
+          );
+          current = customOpen ? "custom" : preset ? String(count) : "custom";
+        } else if (kind === "cadence") {
+          current = this._reviewCadence();
+        } else {
+          current = this._reviewScope();
+        }
+        fields.querySelectorAll("[data-rvs-kind]").forEach((el) => {
+          el.classList.toggle("is-active", el.dataset.rvsValue === current);
+        });
+        /* 自定义输入框只在对应档位被选中时露出，平时不占版面 */
+        const customBox = fields.querySelector("[data-rvs-custom]");
+        if (customBox) customBox.hidden = current !== "custom";
+      };
+
+      /* 预设芯片：条数额外补一颗「自定义」；周期 / 范围本身已带 */
+      const options =
+        kind === "count"
+          ? REVIEW_COUNT_OPTIONS.concat([{ value: "custom", label: "自定义" }])
+          : kind === "cadence"
+            ? REVIEW_CADENCE_OPTIONS
+            : REVIEW_SCOPE_OPTIONS;
+      const inputAttr =
+        kind === "count"
+          ? `min="${REVIEW_COUNT_MIN}" max="${REVIEW_COUNT_MAX}" step="1"`
+          : kind === "cadence"
+            ? 'min="1" max="365" step="1"'
+            : 'min="1" max="36500" step="1"';
+      const beforeText =
+        kind === "count" ? "每次" : kind === "cadence" ? "每" : "近";
+      const afterText =
+        kind === "count" ? "条" : kind === "cadence" ? "天换一批" : "天";
+      const row = document.createElement("div");
+      row.className = "north-rvs-row";
+      row.innerHTML = `
+        <div class="north-rvs-chips">
+            ${options
+              .map(
+                (o) =>
+                  `<button class="north-rvs-chip" type="button" data-rvs-kind="${kind}" data-rvs-value="${o.value}">${o.label}</button>`
+              )
+              .join("")}
+        </div>
+        <div class="north-rvs-custom" data-rvs-custom hidden>
+            <span>${beforeText}</span><input type="number" ${inputAttr} data-rvs-input /><span>${afterText}</span>
+        </div>
+      `;
+      fields.appendChild(row);
+
+      const input = fields.querySelector("[data-rvs-input]");
+      input.value = String(
+        kind === "count"
+          ? this._reviewCount()
+          : kind === "cadence"
+            ? this._reviewCadenceDays()
+            : this._reviewScopeDays()
+      );
+
+      const afterChange = () => {
+        sync();
+        this._syncReviewSettingsRows();
+        this._refreshCalendarTabs();
+        this._refreshDockReview();
+      };
+
+      /* 芯片点击：单选。条数的「自定义」只负责露出输入框，不立刻改值。 */
+      fields.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-rvs-value]");
+        if (!chip) return;
+        const value = chip.dataset.rvsValue;
+        if (value === "custom") {
+          customOpen = true;
+          /* 周期 / 范围没有单独的「自定义值」字段，切档就是切到 custom；
+             条数仍保留原值，等用户在输入框里填完再改。 */
+          if (kind === "cadence") this.data.reviewCadence = "custom";
+          else if (kind === "scope") this.data.reviewScope = "custom";
+          this._persist("保存回顾规则");
+          afterChange();
+          input.focus();
+          input.select();
+          return;
+        }
+        customOpen = false;
+        if (kind === "count") {
+          this.data.reviewCount = normReviewCount(value);
+          input.value = String(this.data.reviewCount);
+        } else if (kind === "cadence") {
+          this.data.reviewCadence = normReviewCadence(value);
+        } else {
+          this.data.reviewScope = normReviewScope(value);
+        }
+        this._persist("保存回顾规则");
+        afterChange();
+      });
+
+      /* 数字框：失焦 / 回车时夹到合法范围，并把这一项切到「自定义」 */
+      const commit = () => {
+        /* 提交后让选中态按最终值重新判断：手填成 3 条时该回到「3 条」，
+           而不是继续停在「自定义」上。 */
+        customOpen = false;
+        if (kind === "count") {
+          this.data.reviewCount = normReviewCount(input.value);
+          input.value = String(this.data.reviewCount);
+        } else if (kind === "cadence") {
+          this.data.reviewCadence = "custom";
+          this.data.reviewCadenceDays = normReviewCadenceDays(input.value);
+          input.value = String(this.data.reviewCadenceDays);
+        } else {
+          this.data.reviewScope = "custom";
+          this.data.reviewScopeDays = normReviewScopeDays(input.value);
+          input.value = String(this.data.reviewScopeDays);
+        }
+        this._persist("保存回顾规则");
+        afterChange();
+      };
+      input.addEventListener("change", commit);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+        }
+      });
+
+      /* 推荐：只覆盖当前这一项，落盘后同步输入框与设置页 */
+      rec.querySelector(".north-rvs-rec-btn").addEventListener("click", () => {
+        customOpen = false;
+        if (kind === "count") {
+          this.data.reviewCount = REVIEW_RECOMMENDED.count;
+          input.value = String(REVIEW_RECOMMENDED.count);
+        } else if (kind === "cadence") {
+          this.data.reviewCadence = REVIEW_RECOMMENDED.cadence;
+          input.value = String(this._reviewCadenceDays());
+        } else {
+          this.data.reviewScope = REVIEW_RECOMMENDED.scope;
+          input.value = String(this._reviewScopeDays());
+        }
+        this._persist("保存回顾规则");
+        afterChange();
+      });
+
+      sync();
+
+      /* —— 弹窗交互：拖拽 / ESC / 点遮罩关闭（与指标管理同一套） —— */
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let baseLeft = 0;
+      let baseTop = 0;
+      const ensurePositioned = () => {
+        if (panel.style.position === "fixed") return;
+        const r = panel.getBoundingClientRect();
+        panel.style.position = "fixed";
+        panel.style.margin = "0";
+        panel.style.left = r.left + "px";
+        panel.style.top = r.top + "px";
+      };
+      const onMove = (e) => {
+        if (!dragging) return;
+        let nx = baseLeft + (e.clientX - startX);
+        let ny = baseTop + (e.clientY - startY);
+        nx = Math.max(8, Math.min(nx, window.innerWidth - panel.offsetWidth - 8));
+        ny = Math.max(8, Math.min(ny, window.innerHeight - panel.offsetHeight - 8));
+        panel.style.left = nx + "px";
+        panel.style.top = ny + "px";
+      };
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        header.classList.remove("tt-modal__header--dragging");
+        document.body.style.userSelect = "";
+      };
+      header.addEventListener("mousedown", (e) => {
+        if (e.target.closest(".tt-modal__close")) return;
+        ensurePositioned();
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        baseLeft = panel.getBoundingClientRect().left;
+        baseTop = panel.getBoundingClientRect().top;
+        header.classList.add("tt-modal__header--dragging");
+        document.body.style.userSelect = "none";
+        e.preventDefault();
+      });
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+      const onKey = (e) => {
+        if (e.key === "Escape") close();
+      };
+      /* silent = true 表示"不是用户点的关闭"（切到另一项 / 插件卸载）：
+         这时不重绘页面，只负责摘监听。切项时下一层马上会自己画，
+         再刷一遍日历会白白多一次重排。 */
+      const close = (silent) => {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.removeEventListener("keydown", onKey, true);
+        modal.remove();
+        if (this._reviewSettingsModal === modal) this._reviewSettingsModal = null;
+        if (this._reviewSettingsClose === close) this._reviewSettingsClose = null;
+        if (silent === true) return;
+        /* 设置弹窗里的三行是静态文案，关掉这层后同步一次当前值 */
+        this._syncReviewSettingsRows();
+        this._refreshCalendarTabs();
+        this._refreshDockReview();
+      };
+      document.addEventListener("keydown", onKey, true);
+      modal.querySelector(".tt-modal__backdrop").addEventListener("click", close);
+      modal.querySelector(".tt-modal__close").addEventListener("click", close);
+
+      document.body.appendChild(modal);
+      ensurePositioned();
+      this._reviewSettingsModal = modal;
+      this._reviewSettingsClose = close;
+    }
+
     /* 指标管理面板：大类（一个盒子）＋ 盒子里若干指标卡片。
        极简优先 —— 一张卡默认只露两样：**匹配词**（唯一必填，填一个词就能用）和
        「更多」开关（名称、单位、目标值、小数位、分线词、排除词、取值、桶内、尺度都在里面）。
@@ -5747,7 +6336,9 @@
          那一下 ESC 交给它，避免一次按键把两层一起关掉。 */
       const onKey = (e) => {
         if (e.key !== "Escape") return;
-        if (this._typesModal) return;
+        /* 类型管理 / 回顾设置可能叠在这层之上，那一下 ESC 交给上面那层，
+           避免一次按键把两层一起关掉。 */
+        if (this._typesModal || this._reviewSettingsModal) return;
         close();
       };
       document.addEventListener("keydown", onKey, true);
@@ -6455,6 +7046,7 @@
       if (!box) return;
       box.innerHTML = this._buildLifeLogDockReviewHtml();
       this._bindLifeLogDockReview(box, el);
+      this._syncReviewOverflow(box);
     }
 
     /* 回顾设置变动后同步侧栏：只在正停在回顾页时才需要重画
@@ -6483,9 +7075,16 @@
       const { picks, poolSize, period } = this._reviewPicks(true);
       const head = `<div class="north-dock-rv-head">
                 <span class="north-dock-rv-title">回顾</span>
-                <span class="north-dock-rv-sub">${
-                  poolSize ? `共 ${poolSize} 条旧记录` : "还没有可回顾的记录"
-                }</span>
+                <span class="north-dock-rv-headright">
+                    <span class="north-dock-rv-sub">${
+                      poolSize ? `共 ${poolSize} 条旧记录` : "还没有可回顾的记录"
+                    }</span>
+                    ${
+                      poolSize
+                        ? `<button class="north-dock-rv-next north-dock-rv-next-top" type="button" data-dock-rv-act="next" data-tip="同一周期内再抽一批旧记录">换一批</button>`
+                        : ""
+                    }
+                </span>
             </div>
             ${
               poolSize
@@ -6505,11 +7104,16 @@
           const color = this._calRecordColor(r) || DEFAULT_TYPE_COLOR;
           const isTask = this._isTaskRecord(r);
           const done = !!r.done;
-          return `<button class="north-dock-rv-item${
+          const content = this._brToSpace(r.content);
+          const expanded = this._isReviewExpanded(r.id);
+          const id = escapeHtml(r.id || "");
+          return `<div class="north-dock-rv-item${
             done ? " is-done" : ""
-          }" type="button" style="--tt-c:${escapeHtml(color)}" data-dock-rv-id="${escapeHtml(
-            r.id || ""
-          )}" data-tip="${escapeHtml(`${r.date} ${r.time || ""} · ${r.type || ""}`)}">
+          }${expanded ? " is-expanded" : ""}" role="button" tabindex="0" style="--tt-c:${escapeHtml(
+            color
+          )}" data-review-item data-review-id="${id}" data-dock-rv-id="${id}" data-tip="${escapeHtml(
+            `${r.date} ${r.time || ""} · ${r.type || ""}`
+          )}">
                 <span class="north-dock-rv-date">
                     <b>${escapeHtml(this._reviewAgoLabel(r.date))}</b>
                     <i>${escapeHtml(String(r.date).slice(5))}</i>
@@ -6523,22 +7127,22 @@
                       r.type || ""
                     )}</span><span class="north-dock-rv-time">${escapeHtml(
                       r.time || ""
-                    )}</span></span>
-                    <span class="north-dock-rv-text">${escapeHtml(
-                      this._brToSpace(r.content)
+                    )}</span><button class="north-dock-rv-open" type="button" data-review-open="${id}" data-tip="打开原文">打开原文</button></span>
+                    <span class="north-dock-rv-text" data-review-text>${escapeHtml(
+                      content
                     )}</span>
+                    <span class="north-dock-rv-actions">
+                        <button class="north-dock-rv-toggle" type="button" data-review-toggle="${id}" aria-expanded="${
+                          expanded ? "true" : "false"
+                        }">${expanded ? "收起" : "展开全文"}</button>
+                    </span>
                 </span>
-            </button>`;
+            </div>`;
         })
         .join("");
       return `${head}
+            ${this._reviewMixHtml(true, true)}
             <div class="north-dock-rv-list">${rows}</div>
-            <div class="north-dock-rv-foot">
-                <span class="north-dock-rv-hint">每${escapeHtml(
-                  period.unit
-                )}固定这一批</span>
-                <button class="north-dock-rv-next" type="button" data-dock-rv-act="next">换一批</button>
-            </div>
             ${this._buildDockReviewFootprintHtml()}`;
     }
 
@@ -6589,6 +7193,28 @@
       if (!box || box._dockReviewBound) return;
       box._dockReviewBound = true;
       box.addEventListener("click", (e) => {
+        /* 「展开全文 / 收起」优先拦下：外层条目本身带 data-dock-rv-id，
+           不先拦会顺手跳去原文。只改这一条的 DOM，不整页重绘。 */
+        const toggle =
+          e.target.closest && e.target.closest("[data-review-toggle]");
+        if (toggle) {
+          e.preventDefault();
+          e.stopPropagation();
+          this._toggleReviewExpanded(toggle.dataset.reviewToggle);
+          this._syncReviewExpandedDom(toggle.dataset.reviewToggle);
+          return;
+        }
+        /* 「打开原文」单独接住，不靠外层条目冒泡 —— 意图更明确，
+           以后外层结构再调整也不会把它带丢。 */
+        const open =
+          e.target.closest && e.target.closest("[data-review-open]");
+        if (open) {
+          e.preventDefault();
+          e.stopPropagation();
+          const id = open.dataset.reviewOpen || "";
+          if (id) this._gotoCalItem(id);
+          return;
+        }
         const target = e.target.closest && e.target.closest("[data-dock-rv-act],[data-dock-rv-id]");
         if (!target || !box.contains(target)) return;
         const act = target.dataset.dockRvAct || "";
@@ -6610,6 +7236,16 @@
           return;
         }
         const id = target.dataset.dockRvId || "";
+        if (id) this._gotoCalItem(id);
+      });
+      /* 条目是 div[role=button]，补上回车 / 空格的跳转，键盘也能用。 */
+      box.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const item = e.target.closest && e.target.closest("[data-review-item]");
+        if (!item || !box.contains(item)) return;
+        if (e.target.closest("[data-review-toggle],[data-review-open]")) return;
+        e.preventDefault();
+        const id = item.dataset.dockRvId || "";
         if (id) this._gotoCalItem(id);
       });
     }
@@ -13493,6 +14129,9 @@
             </div>
         `;
 
+      /* 回顾正文默认三行，插进 DOM 后才能量出哪几条真的被截断，
+         据此决定要不要露出「展开全文」（后台标签页量不到，按字数兜底）。 */
+      this._syncReviewOverflow(container);
       /* 指标段位：整屏已经插好，按每张卡的真实宽度逐张成图（原因见 _fitMetricCharts） */
       if (isMetric) this._fitMetricCharts(container);
       /* 习惯工作台：折线同样要等插进 DOM、量到真实宽度之后再成图 */
@@ -13865,6 +14504,27 @@
       }
 
       container.addEventListener("click", (e) => {
+        /* 「展开全文 / 收起」必须排在所有 data-caltab-act 之前：
+           回顾条目的外层就带 reviewopen，不先拦会直接跳去原文。 */
+        const reviewToggle =
+          e.target.closest && e.target.closest("[data-review-toggle]");
+        if (reviewToggle) {
+          e.preventDefault();
+          e.stopPropagation();
+          this._toggleReviewExpanded(reviewToggle.dataset.reviewToggle);
+          this._syncReviewExpandedDom(reviewToggle.dataset.reviewToggle);
+          return;
+        }
+        /* 「打开原文」单独接住，不靠外层 data-cal-id 冒泡 */
+        const reviewOpen =
+          e.target.closest && e.target.closest("[data-review-open]");
+        if (reviewOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          const id = reviewOpen.dataset.reviewOpen || "";
+          if (id) this._gotoCalItem(id);
+          return;
+        }
         /* —— 任务复选框：必须排在所有「点条目跳文档」之前。
            点方框只切完成状态，不跳走 —— 否则每勾一次就弹出一个标签页。 —— */
         const taskBox =
@@ -14699,6 +15359,16 @@
         if (day && day.dataset.date) {
           this._openCalendarDayModal(container, day.dataset.date);
         }
+      });
+      /* 回顾条目是 div[role=button]：补上回车 / 空格的跳转。 */
+      container.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const item = e.target.closest && e.target.closest("[data-review-item]");
+        if (!item || !container.contains(item)) return;
+        if (e.target.closest("[data-review-toggle],[data-review-open]")) return;
+        e.preventDefault();
+        const id = item.dataset.calId || "";
+        if (id) this._gotoCalItem(id);
       });
       /* 右键记录 → 弹出「修改记录」窗。
          文档（id 带 cal_doc_ 前缀）没有可改的内容，忽略，交给浏览器的默认右键菜单。 */

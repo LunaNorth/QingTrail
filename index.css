@@ -96,6 +96,51 @@
   border-color: var(--b3-theme-primary, #5b8def);
   color: var(--b3-theme-primary, #5b8def);
 }
+/* 设置行的「当前值」按钮：外形与下拉一致，点开的是单项设置弹窗。
+   不直接用 .tt-cddl 是因为这里不需要就地弹出列表 —— 弹窗里还要放
+   推荐组合和自定义输入，下拉那一小块装不下。 */
+.tt-row__picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  /* 三行统一宽度：当前值长短不同（「全部」vs「近 365 天」）时右边缘仍对齐 */
+  width: 132px;
+  padding: 5px 10px 5px 12px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 6px;
+  background-color: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
+  font-size: 12.5px;
+  font-family: inherit;
+  box-sizing: border-box;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.tt-row__picker:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 50%, var(--b3-border-color));
+}
+.tt-row__picker:focus-visible {
+  border-color: var(--b3-theme-primary, #5b8def);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary, #5b8def) 15%, transparent);
+}
+.tt-row__picker-value {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tt-row__picker-arrow {
+  flex-shrink: 0;
+  opacity: 0.7;
+  transition: transform 0.2s ease;
+}
+.tt-row__picker:hover .tt-row__picker-arrow {
+  transform: translateY(1px);
+  color: var(--b3-theme-primary, #5b8def);
+}
 
 /* 行内属性名输入：custom- [输入框] -content（两端固定，仅中段可编辑） */
 .tt-attr {
@@ -345,6 +390,155 @@
 .tt-modal__body::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--b3-border-color) 80%, transparent);
   border-radius: 3px;
+}
+
+/* ===================== 回顾设置弹窗 =====================
+   推荐卡在最上面（多数人点一下就走），下面是三项逐项自定义。
+   芯片沿用「类型管理」那套轻量按钮的读法：选中 = 主色描边 + 淡底，
+   不选 = 透明底 + 边框，扫一眼就知道当前是哪一档。 */
+.north-rvs .tt-modal__body {
+  padding: 14px 18px 18px;
+}
+/* 单项弹窗：一次只改一件事，不需要三项那么大 */
+.tt-modal__panel.north-rvs--single {
+  width: min(460px, 92vw);
+}
+.north-rvs-rec {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 7%, transparent);
+}
+.north-rvs-rec.is-active {
+  border-color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+.north-rvs-rec-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.north-rvs-rec-badge {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--b3-theme-primary);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.north-rvs-rec-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+.north-rvs-rec-desc {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-rvs-rec-btn {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border: 1px solid var(--b3-theme-primary);
+  border-radius: 6px;
+  background: var(--b3-theme-primary);
+  color: #fff;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.north-rvs-rec-btn:hover {
+  opacity: 0.85;
+}
+.north-rvs-summary {
+  margin: 12px 2px 2px;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-rvs-summary b {
+  color: var(--b3-theme-on-background);
+  font-weight: 600;
+}
+.north-rvs-summary-tag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 15%, transparent);
+  color: var(--b3-theme-primary);
+  font-size: 10.5px;
+}
+.north-rvs-fields {
+  margin-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 45%, transparent);
+}
+.north-rvs-row {
+  padding: 13px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
+}
+.north-rvs-row:last-child {
+  border-bottom: none;
+}
+.north-rvs-chips {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.north-rvs-chip {
+  height: 27px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 75%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.north-rvs-chip:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+.north-rvs-chip.is-active {
+  border-color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+  color: var(--b3-theme-primary);
+}
+.north-rvs-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  font-size: 12px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-rvs-custom[hidden] {
+  display: none;
+}
+.north-rvs-custom input {
+  width: 62px;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 75%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: center;
+  outline: none;
+  box-sizing: border-box;
+}
+.north-rvs-custom input:focus {
+  border-color: var(--b3-theme-primary);
 }
 
 /* 习惯设置：上面一行类型芯片，下面是「挑中的习惯」各自的门槛配置。
@@ -2664,7 +2858,8 @@
    12px 间距、白底卡片外框在这都放不下，所以结构另起一套 north-dock-rv-*。
    三段自上而下：
      ① 卡头（标题 + 共 N 条）与周期一句话；
-     ② 这一批旧记录（日期列 40px + 右侧「类型 / 时间 / 正文两行」）；
+     ② 这一批旧记录（日期列 48px + 右侧「类型 / 时间 / 正文三行」，
+        超出可展开；类型行右侧常驻「打开原文」）；
      ③ 回顾足迹（一年一行横条）+ 最早一条的入口。
    颜色只给类型：日期列那档「N 年前」也吃 --tt-c，其余全走主题灰阶 —— 
    一屏里只有三四个色点，窄栏才不花。 */
@@ -2697,6 +2892,16 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+.north-dock-rv-headright {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.north-dock-rv-next-top {
+    padding: 3px 8px;
+    font-size: 11.5px;
+}
 .north-dock-rv-period {
     margin-top: 2px;
     font-size: 12px;
@@ -2718,6 +2923,9 @@
     gap: 6px;
     align-items: start;
     width: 100%;
+    /* 条目由 button 改成 div 后不再是 border-box，不加这句
+       width:100% 再加左右内边距会向右溢出，侧栏按钮被裁掉 */
+    box-sizing: border-box;
     padding: 9px 6px;
     border: none;
     /* 透明底而不是背景色：让悬停时才浮起，平时完全贴住侧栏 */
@@ -2738,6 +2946,11 @@
 }
 .north-dock-rv-item:hover + .north-dock-rv-item {
     box-shadow: none;
+}
+.north-dock-rv-item:focus-visible,
+.north-caltab-review-item:focus-visible {
+    outline: 2px solid var(--b3-theme-primary);
+    outline-offset: -2px;
 }
 .north-dock-rv-date {
     display: flex;
@@ -2771,6 +2984,10 @@
     color: var(--b3-theme-on-surface-light);
     min-width: 0;
 }
+.north-dock-rv-meta .north-dock-rv-open {
+    margin-left: auto;
+    flex: 0 0 auto;
+}
 .north-dock-rv-type {
     color: var(--tt-c, var(--b3-theme-primary));
     font-size: 13px;
@@ -2791,12 +3008,17 @@
     font-size: 14.5px;
     line-height: 1.7;
     color: var(--b3-theme-on-background);
-    /* 长记录最多两行：回顾是"瞥一眼"，全文点开再看 */
+    /* 长记录先给三行：比两行多留一点上下文，仍可展开看全文 */
     display: -webkit-box;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
     word-break: break-word;
+}
+.north-dock-rv-item.is-expanded .north-dock-rv-text {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
 }
 /* 已完成的任务：正文压灰 + 划掉（划掉的颜色跟类型色同源，不是纯灰） */
 .north-dock-rv-item.is-done .north-dock-rv-text {
@@ -2804,7 +3026,41 @@
     text-decoration: line-through;
     text-decoration-color: color-mix(in srgb, var(--tt-c, #888) 45%, transparent);
 }
-
+/* 条目底部：只在真的被截断时露出「展开全文」 */
+.north-dock-rv-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+}
+.north-dock-rv-item:not(.is-expandable) .north-dock-rv-actions { display: none; }
+.north-dock-rv-toggle,
+.north-dock-rv-open {
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--b3-theme-primary);
+    cursor: pointer;
+}
+.north-dock-rv-toggle:hover,
+.north-dock-rv-open:hover {
+    text-decoration: underline;
+}
+.north-dock-rv-toggle:focus-visible,
+.north-dock-rv-open:focus-visible {
+    outline: 1px solid var(--b3-theme-primary);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+.north-dock-rv-toggle {
+    display: none;
+}
+.north-dock-rv-item.is-expandable .north-dock-rv-toggle {
+    display: inline-flex;
+}
 /* —— 换一批 —— */
 .north-dock-rv-foot {
     display: flex;
@@ -7650,6 +7906,16 @@ textarea.north-caltab-edit-input {
   background: var(--b3-list-hover);
   color: var(--b3-theme-on-background);
 }
+/* 回顾卡头的「换一批」：比底部那颗更轻，卡头不该出现第二颗主按钮 */
+.north-rv-next {
+  margin-left: 2px;
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+.north-rv-next:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary) 20%, transparent);
+  color: var(--b3-theme-primary);
+}
 
 /* —— ① 今日进度：左边问候 / 日期 / 习惯芯片，右边两条进度 + 打开日记 —— */
 .north-caltab-board-progress {
@@ -7771,12 +8037,130 @@ textarea.north-caltab-edit-input {
   display: flex;
   flex-direction: column;
 }
+/* —— 回顾池的类型构成：左环形、右图例 ——
+   口径是「候选池」而不是当前抽到的几条：三条记录画环形没有意义，
+   图例还会来回跳。这里看的是"旧账里都是些什么"。 */
+.north-rv-mix {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--b3-theme-surface) 70%, transparent);
+}
+.north-rv-mix-donut {
+  position: relative;
+  flex: 0 0 auto;
+  width: 84px;
+  height: 84px;
+}
+.north-rv-mix-donut svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.north-rv-mix-donut circle {
+  cursor: default;
+  transition: opacity 0.15s ease;
+}
+.north-rv-mix-donut:hover circle {
+  opacity: 0.35;
+}
+.north-rv-mix-donut:hover circle:hover {
+  opacity: 1;
+}
+.north-rv-mix-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  pointer-events: none;
+}
+.north-rv-mix-center b {
+  font-size: 17px;
+  line-height: 1.15;
+  color: var(--b3-theme-on-background);
+  font-variant-numeric: tabular-nums;
+}
+.north-rv-mix-center span {
+  font-size: 10px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-rv-mix-legend {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.north-rv-mix-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.north-rv-mix-item > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.north-rv-mix-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--b3-theme-on-surface);
+}
+.north-rv-mix-pct {
+  flex: 0 0 auto;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+/* 侧栏只有 260px 上下：圆缩一档、图例两列，避免把首条记录挤到屏幕外 */
+.north-rv-mix-compact {
+  gap: 10px;
+  padding: 7px 9px;
+  margin-bottom: 7px;
+}
+.north-rv-mix-compact .north-rv-mix-donut {
+  width: 62px;
+  height: 62px;
+}
+.north-rv-mix-compact .north-rv-mix-center b {
+  font-size: 14px;
+}
+.north-rv-mix-compact .north-rv-mix-legend {
+  /* 窄栏两列会把「其他 2 类」截成「其他 …」；一列虽然高一点，
+     但名字和占比都能完整读到，侧栏更该优先可读。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.north-rv-mix-compact .north-rv-mix-item {
+  font-size: 11px;
+}
+.north-rv-mix-compact .north-rv-mix-pct {
+  font-size: 10.5px;
+}
+.north-rv-mix-compact .north-rv-mix-item > i {
+  width: 6px;
+  height: 6px;
+}
 .north-caltab-review-item {
   display: grid;
   grid-template-columns: 62px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   width: 100%;
+  /* 同上：div 默认 content-box，宽 100% 加内边距会溢出卡片 */
+  box-sizing: border-box;
   padding: 9px 8px;
   border: none;
   /* 透明底而不是背景色：让悬停时才浮起，平时完全贴住卡片 */
@@ -7828,12 +8212,22 @@ textarea.north-caltab-edit-input {
   gap: 6px;
   font-size: 11px;
   color: var(--b3-theme-on-surface-light);
+  min-width: 0;
+}
+.north-caltab-review-meta .north-caltab-review-open {
+  margin-left: auto;
+  flex: 0 0 auto;
 }
 .north-caltab-review-type {
   color: var(--tt-c, var(--b3-theme-primary));
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .north-caltab-review-time {
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 .north-caltab-review-tick {
@@ -7844,17 +8238,57 @@ textarea.north-caltab-edit-input {
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--b3-theme-on-background);
-  /* 长记录最多两行：回顾是"瞥一眼"，不是完整阅读，点开才有全文 */
+  /* 长记录先给三行：比两行多留一点上下文，仍可展开看全文 */
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+}
+.north-caltab-review-item.is-expanded .north-caltab-review-text {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
 }
 .north-caltab-review-item.is-done .north-caltab-review-text {
   color: var(--b3-theme-on-surface-light);
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--tt-c, #888) 45%, transparent);
+}
+/* 条目底部：只在真的被截断时露出「展开全文」 */
+.north-caltab-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.north-caltab-review-item:not(.is-expandable) .north-caltab-review-actions { display: none; }
+.north-caltab-review-toggle,
+.north-caltab-review-open {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--b3-theme-primary);
+  cursor: pointer;
+}
+.north-caltab-review-toggle:hover,
+.north-caltab-review-open:hover {
+  text-decoration: underline;
+}
+.north-caltab-review-toggle:focus-visible,
+.north-caltab-review-open:focus-visible {
+  outline: 1px solid var(--b3-theme-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.north-caltab-review-toggle {
+  display: none;
+}
+.north-caltab-review-item.is-expandable .north-caltab-review-toggle {
+  display: inline-flex;
 }
 .north-caltab-review-foot {
   display: flex;
@@ -8822,9 +9256,12 @@ textarea.north-caltab-edit-input {
     grid-template-columns: 52px minmax(0, 1fr);
     gap: 8px;
   }
-  /* 底部「同一天固定这一批」在窄屏会挤成两行，让给按钮 */
-  .north-caltab-review-hint {
-    display: none;
+  /* 回顾卡头：周期 + 条数在窄屏可以换行，但「换一批」始终留在第一行右侧 */
+  .north-caltab-board-cardhead-ctl {
+    align-items: flex-start;
+  }
+  .north-caltab-board-headctl {
+    gap: 6px;
   }
 }
 
