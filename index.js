@@ -6,6 +6,8 @@
     showMessage,
     fetchPost,
     openTab,
+    openMobileFileById,
+    getFrontend,
   } = require("siyuan");
 
   const NAME = "轻迹";
@@ -40,7 +42,7 @@
      stats 段位已退役 —— 它的区块由 _buildStatsParts() 交给工作台拼装；
      老存档里的 calTabViews.stats 不再被读取，_calViewOn() 对不在表里的 key 一律
      返回 false，于是正在看 stats 的会话 / 程序化跳转都会自动落到可用段位。 */
-  const CAL_TAB_VIEWS = ["month", "week", "three", "day", "table", "habit", "board", "metric"];
+  const CAL_TAB_VIEWS = ["month", "week", "three", "day", "table", "map", "habit", "board", "metric"];
 
   /* 段位中文标签：顶栏 seg() 与设置里「视图显示」的芯片共用一份，改一处两边都跟着变 */
   const CAL_TAB_VIEW_LABELS = {
@@ -49,6 +51,7 @@
     three: "三",
     day: "日",
     table: "表格",
+    map: "图谱",
     habit: "习惯",
     board: "工作台",
     metric: "指标",
@@ -1330,16 +1333,27 @@
          切月 / 重绘都保留，重启插件回到全展开 —— 折叠是「当下想少看点」，
          不是什么需要长期记住的偏好。 */
       this._calTabTableCollapsed = new Set();
+      /* 侧栏「清单」视图里被展开的那几天（存日期键）。默认全部折叠：
+         清单是"一眼扫完一天"的视图，一天几十条全铺开会把其它日期挤到很下面。
+         只活在内存里，切页 / 重绘都保留。 */
+      this._dockListExpanded = new Set();
       /* 表格视图工具行（搜索 + 筛选）的状态，同样只活在内存里：
          搜索词（空串 = 没在搜）、时间范围筛选（"" = 全部 /
          "today" / "week" / "month"）、筛选面板开合 —— 重绘后都据此恢复。 */
       this._calTabTableSearch = "";
+      /* 图谱视图里被展开记录的类型名（Set）。只活在内存里 ——
+         这是「当下想细看哪一枝」，不是需要长期记住的偏好；
+         重绘 / 切筛选都会保留，切到别的视图再回来也还在。 */
+      this._calTabMapExpanded = new Set();
       this._calTabTableTimeFilter = "";
       this._calTabTableFilterOpen = false;
       /* 回顾里被展开全文的那几条（按记录 id 存）。只活在内存里：
          换一批 / 重绘都保留，重启插件回到默认的三行摘要。
          侧栏与工作台共用这一份 —— 同一批数据换个入口看，展开状态没道理各记一份。 */
       this._reviewExpanded = new Set();
+      /* 用户手动收起过的条目（默认展开时才用得上）。与上面那个集合互斥：
+         两个都记，才能分清"没点过、按默认走"和"点过、要跟默认相反"。 */
+      this._reviewCollapsed = new Set();
       /* 习惯「范围」的自绘日历弹层：哪个日期字段开着（"" = 都关着）、
          弹层正在浏览的月份（Date，1 号）—— 重绘后据此恢复。 */
       this._calTabHabitRangePick = "";
@@ -1463,6 +1477,8 @@
       this.data.reviewCadence = normReviewCadence(this.data.reviewCadence);
       this.data.reviewCadenceDays = normReviewCadenceDays(this.data.reviewCadenceDays);
       this.data.reviewScopeDays = normReviewScopeDays(this.data.reviewScopeDays);
+      /* 回顾正文默认折叠成三行（老配置没有这个字段，按折叠处理） */
+      this.data.reviewExpandDefault = this.data.reviewExpandDefault === true;
       /* Dock 侧边栏显示：默认关闭，用户自行决定是否在思源侧栏显示 LifeLog 面板 */
       this.data.dockVisible = this.data.dockVisible === true;
       /* 生成「块属性 到 --tt-c」的样式映射 */
@@ -1679,6 +1695,11 @@
       if (this._calTabSearchTimer) {
         clearTimeout(this._calTabSearchTimer);
         this._calTabSearchTimer = null;
+      }
+      /* 移动端收起侧栏后延迟隐藏遮罩的定时器 */
+      if (this._mobileMaskTimer) {
+        clearTimeout(this._mobileMaskTimer);
+        this._mobileMaskTimer = 0;
       }
     }
 
@@ -2165,7 +2186,8 @@
       }
 
       /* —— 回顾设置：工作台「回顾」分类 + 侧栏「回顾」页签，两处共用同一套规则 ——
-         开关管整张卡片 / 整个页签在不在；下面三行各管一项规则。
+         开关管整张卡片 / 整个页签在不在；紧跟一行管正文默认折叠还是展开；
+         再下面三行各管一项挑选规则。
          每行右侧显示当前值，点它才打开**这一项**的弹窗 ——
          三项塞进同一个弹窗时，只想改条数也得先看完周期和范围，反而不清楚。
          弹窗顶部放该项的推荐值，下面再给预设与自定义。
@@ -2187,6 +2209,27 @@
             },
           })
         );
+        /* 「默认展开全文」紧跟总开关：它管的是回顾长什么样，
+           属于总开关的直接延伸；条数 / 周期 / 范围是挑哪几条的规则，排在后面。 */
+        const expandRow = this._buildRow({
+          title: "默认展开全文",
+          desc: "开启后回顾条目默认显示全文；关掉则超过三行先折叠。工作台和侧栏都生效。",
+          controlType: "toggle",
+          value: this._reviewExpandDefault(),
+          onChange: (v) => {
+            this.data.reviewExpandDefault = !!v;
+            this._persist("保存回顾展开方式");
+            /* 只清"默认展开"留下的例外（没人会去点「展开全文」时留下的那些），
+               用户手动收起过的条目保留 —— 刚开默认展开就把自己收起的那条
+               又弹开，才叫莫名其妙。 */
+            if (v) this._reviewExpanded = new Set();
+            else this._reviewCollapsed = new Set();
+            this._refreshCalendarTabs();
+            this._refreshDockReview();
+          },
+        });
+        expandRow.dataset.reviewSettingRow = "expand";
+        reviewCard.appendChild(expandRow);
         const countRow = this._buildRow({
           title: "每次条数",
           desc: "一次回顾几条记录。",
@@ -3716,6 +3759,13 @@
       return normReviewScope(this.data && this.data.reviewScope);
     }
 
+    /* 回顾正文默认是否展开全文。默认折叠（只看三行摘要）。
+       这是"默认值"，不是每条的实时状态：手动点开 / 收起的条目仍然以点击为准，
+       重绘（换一批、切页）后才回到这里配置的默认。 */
+    _reviewExpandDefault() {
+      return !!(this.data && this.data.reviewExpandDefault === true);
+    }
+
     /* 多久换一批（每天 / 每三天 / 每周 / 每月） */
     _reviewCadence() {
       return normReviewCadence(this.data && this.data.reviewCadence);
@@ -4131,11 +4181,16 @@
 
     /* 回顾条目是否展开全文。侧栏与工作台共用同一份状态（按记录 id 记）。 */
     _isReviewExpanded(id) {
-      return !!(
-        id &&
-        this._reviewExpanded instanceof Set &&
-        this._reviewExpanded.has(String(id))
-      );
+      if (!id) return false;
+      const key = String(id);
+      /* 点过的条目以点击为准；没点过的按设置里的默认值走。 */
+      if (this._reviewCollapsed instanceof Set && this._reviewCollapsed.has(key)) {
+        return false;
+      }
+      if (this._reviewExpanded instanceof Set && this._reviewExpanded.has(key)) {
+        return true;
+      }
+      return this._reviewExpandDefault();
     }
 
     /* 切换某条回顾的展开 / 收起。返回切换后的状态。 */
@@ -4143,9 +4198,18 @@
       const key = String(id || "");
       if (!key) return false;
       if (!(this._reviewExpanded instanceof Set)) this._reviewExpanded = new Set();
-      if (this._reviewExpanded.has(key)) this._reviewExpanded.delete(key);
-      else this._reviewExpanded.add(key);
-      return this._reviewExpanded.has(key);
+      if (!(this._reviewCollapsed instanceof Set)) this._reviewCollapsed = new Set();
+      const next = !this._isReviewExpanded(key);
+      /* 两个集合互斥：记下"这一条用户明确要的状态"，
+         这样默认值改了之后，用户手动点过的条目不会被悄悄翻回去。 */
+      if (next) {
+        this._reviewCollapsed.delete(key);
+        this._reviewExpanded.add(key);
+      } else {
+        this._reviewExpanded.delete(key);
+        this._reviewCollapsed.add(key);
+      }
+      return next;
     }
 
     /* 展开 / 收起后只改对应条目的 DOM，不整页重绘 ——
@@ -4175,7 +4239,25 @@
           const item = text.closest("[data-review-item]");
           if (!item) return;
           if (item.classList.contains("is-expanded")) {
-            item.classList.add("is-expandable");
+            /* 默认展开时也要判断：三行以内本来就放得下，不该露出「收起」。
+               展开后 display 是 block，量不到"被裁掉多少"，
+               只能拿全文高度跟三行高度比。 */
+            const lh =
+              typeof getComputedStyle === "function"
+                ? (() => {
+                    const cs = getComputedStyle(text);
+                    const line = parseFloat(cs.lineHeight);
+                    if (Number.isFinite(line) && line > 0) return line;
+                    /* line-height: normal 时浏览器按字体大小约 1.2 倍排；
+                       这里只用来判断"是否超过三行"，取 1.3 留点余量。 */
+                    return (parseFloat(cs.fontSize) || 0) * 1.3;
+                  })()
+                : 0;
+            const threeLines = lh > 0 ? lh * 3 : text.scrollHeight;
+            item.classList.toggle(
+              "is-expandable",
+              text.clientHeight > 0 && text.clientHeight > threeLines + 1
+            );
             return;
           }
           /* 标签页 / 侧栏在后台时高度是 0，量不出有没有截断 ——
@@ -6781,6 +6863,21 @@
       return `hsl(${hsl[0]}, ${hsl[1]}%, ${hsl[2]}%)`;
     }
 
+    /* 分组在 Dock 统计里的颜色：
+       优先用分组自己配的色（那是用户给这一类生活定的身份色），
+       没配 / 配的不是合法颜色时，借组内第一个类型的色，
+       再没有就落回默认灰。环形图靠它区分扇区。 */
+    _dockGroupColor(group) {
+      const hex = String((group && group.color) || "").trim();
+      if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) return hex;
+      const items = (group && group.types) || [];
+      for (let i = 0; i < items.length; i++) {
+        const c = this._dockTypeColor(items[i].name);
+        if (c) return c;
+      }
+      return DEFAULT_TYPE_COLOR;
+    }
+
     /* 把本地存储里那份 Dock 存档校正成当前代码里的样子：标题 + 快捷键。
        为什么需要：思源在 addPluginDock 里会拿 window.siyuan.storage["local-plugin-docks"]
        里已有的条目**整份覆盖** plugin.docks[key].config（见 app/src/plugin/loader.ts），
@@ -7039,12 +7136,17 @@
        ─────────────────────────────────────────────────────────── */
 
     /* 把面板内容重画一遍。box 是持久的，点击监听只在 box 上挂一次。 */
-    _renderLifeLogDockReview(root) {
+    _renderLifeLogDockReview(root, keepScroll) {
       const el = root || this._lifeLogDockEl;
       if (!el) return;
       const box = el.querySelector("#north-lifelog-dock-review");
       if (!box) return;
+      const prevTop = box.scrollTop;
       box.innerHTML = this._buildLifeLogDockReviewHtml();
+      /* 切到回顾页 / 换一批时回到顶部：否则上一次浏览留下的 scrollTop
+         会把卡头「回顾 / 共 N 条」顶出可视区，看起来像标题被裁掉了。
+         后台数据刷新（keepScroll）则保留阅读位置，不打断正在看的内容。 */
+      box.scrollTop = keepScroll ? prevTop : 0;
       this._bindLifeLogDockReview(box, el);
       this._syncReviewOverflow(box);
     }
@@ -7308,7 +7410,7 @@
         this._renderLifeLogDockList(listEl, this._lifelogDockCache);
         /* 当前停在清单 / 回顾视图时一并重画：两套视图共用一份缓存，不必再查库 */
         if (this._dockActiveView === "list") this._renderLifeLogDockListView();
-        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root);
+        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root, true);
         return;
       }
       /* 清除日期筛选并重绘周历条 */
@@ -7325,7 +7427,7 @@
         this._lifelogDockCacheTime = Date.now();
         this._renderLifeLogDockList(listEl, this._lifelogDockCache);
         if (this._dockActiveView === "list") this._renderLifeLogDockListView();
-        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root);
+        if (this._dockActiveView === "review") this._renderLifeLogDockReview(root, true);
         /* 日历标签页也用这份缓存，顺手把它一起重绘（上面刚赋值，不会重复查询）。
            数据源选「创建的文档」时，日历会去查文档那份数据，这里同样不白跑。 */
         this._refreshCalendarTabs();
@@ -7834,6 +7936,275 @@
     _calMonthAnchor() {
       if (this._calTabMonth instanceof Date) return this._calTabMonth;
       return this._calTabAnchor instanceof Date ? this._calTabAnchor : new Date();
+    }
+
+    /* ============================================================
+     * 图谱视图（按类型展开的思维导图）
+     * ------------------------------------------------------------
+     * 中心 = 当前月，第一圈 = 类型分组，第二圈 = 类型，第三圈 = 记录。
+     * 这是「按类型看这个月」的另一种排法：月历回答「哪天做了什么」，
+     * 图谱回答「这个月的心思都落在哪几类事上」。所以：
+     *   · 数据与月 / 表格视图完全同源（数据源 + 类型筛选 + 月份锚点），
+     *     不另算一套，切过来不会换口径；
+     *   · 节点大小 / 连线粗细 = 记录条数，颜色 = 类型色；
+     *   · 记录层默认收起 —— 一个月几百条，全铺出来就不是导图是毛线团了。
+     *     点类型节点展开它自己的记录，再点收起；展开状态按类型名记在
+     *     实例上，切筛选 / 重绘后原样恢复。
+     * 未配置分组的类型统一挂到「未分组」，不会因为没有分组就从图上消失。
+     * ============================================================ */
+
+    /* 当前图谱要展示的一个月：从月首到月末，按 _calMonthAnchor() 走。
+       返回 { year, month, from, to, label }，from / to 是本地时间边界。 */
+    _calMapWindow() {
+      const anchor = this._calMonthAnchor();
+      const year = anchor.getFullYear();
+      const month = anchor.getMonth();
+      return {
+        year,
+        month,
+        from: new Date(year, month, 1),
+        to: new Date(year, month + 1, 1),
+        label: `${year}年${month + 1}月`,
+      };
+    }
+
+    /* 这个月的记录（已过数据源与工具栏筛选）。
+       用日期键比较，不构造 Date：记录上的 date 本来就是 YYYY-MM-DD。 */
+    _calMapRecords() {
+      const win = this._calMapWindow();
+      const head = `${win.year}-${pad2(win.month + 1)}`;
+      return (this._calTabFilteredRecords() || []).filter(
+        (r) => r && typeof r.date === "string" && r.date.slice(0, 7) === head
+      );
+    }
+
+    /* 类型名 → 它所属的分组名。分组按 typeGroups 的配置顺序找；
+       一个类型可能被配在多个组里（用户手滑），取第一个，与 _colorOf 同口径。
+       找不到（记录里的类型后来被删了 / 改名了）归到「未分组」。 */
+    _calMapGroupOf(type) {
+      const name = String(type == null ? "" : type).trim();
+      if (name) {
+        for (const g of this.data.typeGroups || []) {
+          if ((g.items || []).some((i) => i && i.name === name)) {
+            return String(g.name == null ? "" : g.name).trim() || "未分组";
+          }
+        }
+      }
+      return "未分组";
+    }
+
+    /* 把当月记录聚成「分组 → 类型」两层。返回按条数降序的数组，
+       空分组不返回（图上不画空枝）。每条类型带：
+         name / color / count / minutes / records（按时间正序）
+       分组带：name / color（取组色，组没配就取组内第一条类型色）/ count / minutes / types。
+       minutes 与统计 / 表格同一口径：_statsTypeDurations 只算「有类型 + 能解析时间」
+       的那些，这里直接复用它，不另写一套时长规则。 */
+    _calMapTree() {
+      const records = this._calMapRecords();
+      const { minutes } = this._statsTypeDurations(records);
+      const groupMap = new Map();
+      const groupOrder = [];
+      (this.data.typeGroups || []).forEach((g) => {
+        const name = String(g.name == null ? "" : g.name).trim() || "未分组";
+        if (!groupMap.has(name)) {
+          groupMap.set(name, {
+            name,
+            color: String(g.color || "").trim(),
+            types: new Map(),
+          });
+          groupOrder.push(name);
+        }
+      });
+      const ensureGroup = (name) => {
+        if (!groupMap.has(name)) {
+          groupMap.set(name, { name, color: "", types: new Map() });
+          groupOrder.push(name);
+        }
+        return groupMap.get(name);
+      };
+
+      records.forEach((r) => {
+        const rawType = String((r && r.type) || "").trim();
+        const type = rawType || "未分类";
+        /* 空类型单独归到「未分组」；不能拿显示名「未分类」去反查分组 ——
+           万一用户真的建了一个叫「未分类」的类型，会被误当成空类型。 */
+        const group = ensureGroup(rawType ? this._calMapGroupOf(rawType) : "未分组");
+        let node = group.types.get(type);
+        if (!node) {
+          node = {
+            name: type,
+            color: this._colorOf(type) || DEFAULT_TYPE_COLOR,
+            count: 0,
+            minutes: 0,
+            records: [],
+          };
+          group.types.set(type, node);
+        }
+        node.count += 1;
+        node.records.push(r);
+      });
+
+      const tree = [];
+      groupOrder.forEach((name) => {
+        const g = groupMap.get(name);
+        const types = Array.from(g.types.values());
+        if (!types.length) return;
+        types.forEach((t) => {
+          /* 时长是「这个类型整月的合计」，只在循环外取一次。
+             早先写在逐条累加里会把同一个总数按条数重复叠加。 */
+          t.minutes = minutes.get(t.name) || 0;
+          t.records.sort((a, b) => {
+            const ta = String((a && a.time) || "");
+            const tb = String((b && b.time) || "");
+            return ta.localeCompare(tb, "zh-Hans-CN");
+          });
+        });
+        types.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        tree.push({
+          name: g.name,
+          /* 组色：配了用组色，没配就跟随组里最大的那个类型，连线不会变成一片灰 */
+          color: g.color || (types[0] && types[0].color) || DEFAULT_TYPE_COLOR,
+          count: types.reduce((n, t) => n + t.count, 0),
+          minutes: types.reduce((n, t) => n + t.minutes, 0),
+          types,
+        });
+      });
+      tree.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return tree;
+    }
+
+    /* 图谱的 HTML。三列：中心月 → 类型分组 → 类型 / 记录。
+       做成「横向分层」而不是 SVG 曲线图，原因有三个：
+         1. 记录内容长短差别很大，SVG 里得算文本宽度、自动折行、避让碰撞，
+            一套下来几百行，还容易在窄窗口里糊成一团；
+         2. 思源的标签页宽度随时会变（左右栏一拖就变），CSS 布局天然自适应，
+            线用伪元素从左边伸过来即可，缩放窗口不会错位；
+         3. 记录节点要能点击跳原文、右键改内容、任务打勾 —— 直接复用现有事件，
+            不用在 canvas / SVG 里再做一套命中检测。
+       读起来仍然是思维导图：所有连线从中心那一列向右分叉，层级一目了然。 */
+    _buildCalendarMapHtml() {
+      const win = this._calMapWindow();
+      const tree = this._calMapTree();
+      const unit = this._calUnit();
+      const total = tree.reduce((n, g) => n + g.count, 0);
+      const totalMin = tree.reduce((n, g) => n + g.minutes, 0);
+      const expanded =
+        this._calTabMapExpanded instanceof Set
+          ? this._calTabMapExpanded
+          : new Set();
+
+      if (!total) {
+        const constrained =
+          this._calTabTypeFilter.size > 0 || !!this._calTabTaskOnly;
+        /* 文档数据源没有「类型」这个概念，记录上的 type 都是空的。
+           这时说「按类型展开」会让人以为是插件坏了，单独给一句说明。 */
+        const docsEmpty = this._calSource() === "docs";
+        return `<div class="north-caltab-map">
+            <div class="north-caltab-map-empty">
+                <div class="north-caltab-map-empty-title">${
+                  docsEmpty
+                    ? "图谱需要「记录」数据源"
+                    : constrained
+                    ? "这个月没有匹配的记录"
+                    : "这个月还没有记录"
+                }</div>
+                <div class="north-caltab-map-empty-desc">${
+                  docsEmpty
+                    ? "当前日历数据源是「创建的文档」，文档没有类型，图谱展不出枝干。去「设置 → 日历」把数据源切回「记录」即可。"
+                    : constrained
+                    ? "当前开着类型筛选或「只看任务」，换个筛选条件再看看。"
+                    : "按「时间 类型：内容」记下第一条，这里就会长出一张按类型展开的图谱。"
+                }</div>
+            </div>
+        </div>`;
+      }
+
+      /* 连线宽度按「这条枝占当月总量的比例」给 1~4px：
+         全按条数线性放大会让一条 80% 的线粗得像个色块，
+         全用 1px 又看不出主次。开方压一下，视觉上仍有明显层次。 */
+      const lineW = (count) => {
+        const p = total > 0 ? count / total : 0;
+        return (1 + Math.sqrt(p) * 3).toFixed(2);
+      };
+
+      const groupHtml = tree
+        .map((g) => {
+          const typeHtml = g.types
+            .map((t) => {
+              const open = expanded.has(t.name);
+              const recordsHtml = open
+                ? `<div class="north-caltab-map-records">${t.records
+                    .map((r) => {
+                      const isTask = this._isTaskRecord(r);
+                      const done = !!(r && r.done);
+                      const hint = this._iconHint(r);
+                      const tip = `${r.time || ""} ${r.type || ""}：${this._brToSpace(
+                        r.content
+                      )}${hint ? ` (${hint})` : ""}`.trim();
+                      return `<div class="north-caltab-map-record${
+                        isTask ? " is-task" : ""
+                      }${done ? " is-done" : ""}" data-cal-id="${escapeHtml(
+                        r.id || ""
+                      )}" data-tip="${escapeHtml(tip)}">
+                          <span class="north-caltab-map-recordtime">${escapeHtml(
+                            r.time || ""
+                          )}</span>
+                          <span class="north-caltab-map-recordtext">${escapeHtml(
+                            this._brToSpace(r.content || "")
+                          )}</span>
+                          ${done ? this._taskDoneBadge() : ""}
+                      </div>`;
+                    })
+                    .join("")}</div>`
+                : "";
+              return `<div class="north-caltab-map-type${open ? " open" : ""}" style="--tt-c:${t.color}">
+                  <button class="north-caltab-map-typenode" type="button" data-caltab-map-type="${escapeHtml(
+                    t.name
+                  )}" data-tip="${
+                    open ? "收起记录" : "展开这个类型的记录"
+                  }">
+                      <span class="north-caltab-map-dot"></span>
+                      <span class="north-caltab-map-typename">${escapeHtml(
+                        t.name
+                      )}</span>
+                      <span class="north-caltab-map-count">${t.count}</span>
+                  </button>
+                  ${recordsHtml}
+              </div>`;
+            })
+            .join("");
+          return `<div class="north-caltab-map-group" style="--tt-g:${g.color};--tt-w:${lineW(
+            g.count
+          )}px">
+              <div class="north-caltab-map-groupnode">
+                  <span class="north-caltab-map-groupname">${escapeHtml(
+                    g.name
+                  )}</span>
+                  <span class="north-caltab-map-groupcount">${g.count}</span>
+              </div>
+              <div class="north-caltab-map-types">${typeHtml}</div>
+          </div>`;
+        })
+        .join("");
+
+      const types = tree.reduce((n, g) => n + g.types.length, 0);
+      return `<div class="north-caltab-map">
+          <div class="north-caltab-map-hint">点类型节点展开当月记录，再点收起 · 节点越大，这个月花在这类事上的次数越多</div>
+          <div class="north-caltab-map-canvas">
+              <div class="north-caltab-map-rootcol">
+                  <div class="north-caltab-map-root">
+                      <span class="north-caltab-map-rootyear">${win.year}</span>
+                      <span class="north-caltab-map-rootmonth">${
+                        win.month + 1
+                      }月</span>
+                      <span class="north-caltab-map-rootmeta">${total} ${unit}</span>
+                      ${totalMin ? `<span class="north-caltab-map-rootmeta">${this._fmtStatsDur(totalMin)}</span>` : ""}
+                  </div>
+                  <div class="north-caltab-map-legend">${tree.length} 个分组 · ${types} 个类型</div>
+              </div>
+              <div class="north-caltab-map-branches">${groupHtml}</div>
+          </div>
+      </div>`;
     }
 
     /* 时间轴视图要显示的日期序列（周 / 三日 / 日共用）。
@@ -13797,6 +14168,9 @@
       const isTimeline = view === "week" || view === "three" || view === "day";
       /* 表格视图：当月记录按日分组排成一张表（列＝时间/类型/内容/时长） */
       const isTable = view === "table";
+      /* 图谱视图：当月记录按「类型分组 → 类型 → 记录」展开成思维导图。
+         与月历共用月份锚点，翻页翻的是月 —— 它回答的就是「这个月」。 */
+      const isMap = view === "map";
       /* 习惯视图：挑中的类型一个一张卡 + 一整年的格子（数据用全量记录） */
       const isHabit = view === "habit";
       /* 工作台视图：合并后唯一的「总览」段位，从上往下三组 ——
@@ -13890,6 +14264,12 @@
         }`;
       } else if (isTable) {
         body = table.html;
+      } else if (isMap) {
+        body = this._buildCalendarMapHtml();
+        const n = this._calMapRecords().length;
+        title = `${monthAnchor.getFullYear()}年${
+          monthAnchor.getMonth() + 1
+        }月 · ${n} ${this._calUnit()}`;
       } else if (isBoard) {
         /* 工作台：一屏总览。数据全走习惯 / 指标 / 记录已有的口径，
            「看哪一段」由 _calTabStatsPeriod + _calTabStatsAnchor 统一决定
@@ -13953,7 +14333,9 @@
          否则整张月历是空的，看起来像数据丢了 / 插件坏了。
          习惯视图另有自己的一句（见 _buildCalendarHabitHtml 的空态分支），
          因为它的空是"没有任务类型的习惯"，而不是"没有任务记录"。 */
-      const gridView = !isBoard && !isHabit && !isMetric;
+      /* 图谱自己有空态（还会区分「没记录」与「筛没了」），
+         再叠一条「只看任务」的通用空态就重复了，所以把它排除在外。 */
+      const gridView = !isBoard && !isHabit && !isMetric && !isMap;
       const taskEmptyHtml =
         gridView &&
         taskOnlyOn &&
@@ -14820,12 +15202,34 @@
             /* 切回月视图时丢掉它自己的翻看位置，让它回到焦点日所在的那一个月 ——
                否则会出现「日视图停在 8 月 5 日，切到月视图却停在 11 月」这种对不上的状态 */
             if (want === "month") this._calTabMonth = null;
+            /* 图谱与月历共用月份锚点，切过来时若月历正停在一个「翻看位置」，
+               就沿用那个月 —— 两者读的是同一件事（这个月），不该各停一处。 */
             this._paintCalendarTab(container);
             return;
           }
           container.querySelectorAll("[data-caltab-view]").forEach((b) =>
             b.classList.toggle("active", b === seg)
           );
+          return;
+        }
+        /* 图谱视图：点类型节点展开 / 收起它自己的当月记录。
+           排在 data-cal-id 之前 —— 节点按钮不是记录，不能被当成「跳文档」。
+           展开状态按类型名存，切筛选 / 翻页重绘后仍保持这一枝是开着的。 */
+        const mapType =
+          e.target.closest && e.target.closest("[data-caltab-map-type]");
+        if (mapType) {
+          const name = mapType.dataset.caltabMapType || "";
+          if (name) {
+            if (!(this._calTabMapExpanded instanceof Set)) {
+              this._calTabMapExpanded = new Set();
+            }
+            if (this._calTabMapExpanded.has(name)) {
+              this._calTabMapExpanded.delete(name);
+            } else {
+              this._calTabMapExpanded.add(name);
+            }
+            this._paintCalendarTab(container);
+          }
           return;
         }
         /* 指标段位：卡片上的尺度段位（日 / 周 / 月）。同一份记录换个粒度看，
@@ -15261,6 +15665,18 @@
             this._paintCalendarTab(container);
             return;
           }
+          /* 图谱与月历、表格共用同一个月份锚点：从月历切过来是同一个月份，
+             翻页体感也一致。它按整月成图，不走下面「时间轴按天翻」的通用分支。 */
+          if (this._calTabView === "map") {
+            const base = this._calMonthAnchor();
+            this._calTabMonth = new Date(
+              base.getFullYear(),
+              base.getMonth() + (act === "next" ? 1 : -1),
+              1
+            );
+            this._paintCalendarTab(container);
+            return;
+          }
           /* 指标视图：按当前「查看范围」的步长平移窗口（范围=全部时按 30 天挪）。
              锚点不越过今天 —— 到了今天就到尽头，再往后按不动（空数据的方向没什么可看），
              想回当下按「今天」。这样顶栏那组翻页在当前视图里是真管用的。 */
@@ -15283,7 +15699,7 @@
              按「天」翻一格 —— 三日视图早先是整窗翻 3 天，一按就跳过去三天，落点太跳，
              想看清楚中间发生了什么得来回找，所以改成一天一天走。
              锚点保留原来的「日」，所以翻页是一格一格地走，不会跑偏。 */
-          if (this._calTabView !== "month") {
+          if (this._calTabView !== "month" && this._calTabView !== "map") {
             const base =
               this._calTabAnchor instanceof Date ? this._calTabAnchor : new Date();
             const step =
@@ -15584,6 +16000,165 @@
       });
     }
 
+    /* 当前是不是移动端前端。
+       移动端没有桌面那种「多标签页」：openTab 在那里不会真的把文档铺出来，
+       表现就是点了「打开原文」没反应。移动端要用思源单独的
+       openMobileFileById，所以这里先把前端类型判断收在一处。 */
+    _isMobileFrontend() {
+      try {
+        const frontend = typeof getFrontend === "function" ? getFrontend() : "";
+        if (frontend === "mobile" || frontend === "browser-mobile") return true;
+        /* 官方明确返回桌面类型时直接相信它。不能只靠下面的 DOM 兜底：
+           某些桌面布局（多窗口 / 自定义主题）也可能带 #sidebar 节点，
+           误判成移动端后会把桌面端的 openTab 换成移动端编辑器。 */
+        if (
+          frontend === "desktop" ||
+          frontend === "desktop-window" ||
+          frontend === "browser-desktop"
+        ) {
+          return false;
+        }
+      } catch (e) {
+        /* 老版本没有 getFrontend 时，继续看下面的兜底 */
+      }
+      try {
+        if (typeof window !== "undefined" && window.siyuan) {
+          /* window.siyuan.mobile 是思源移动端内核自己挂的，
+             桌面端也有同名挂载点，不能单凭它判断。
+             官方 isMobile() 用的就是 #sidebar 这个锚点；这里额外要求
+             window.siyuan 已挂载，避免在非思源页面里误判。 */
+          if (
+            typeof document !== "undefined" &&
+            document.getElementById("sidebar")
+          ) {
+            return true;
+          }
+        }
+      } catch (e) {
+        /* 非浏览器环境按桌面处理 */
+      }
+      return false;
+    }
+
+    /* 移动端的左右侧栏都是整屏覆盖层：默认 translateX(±100vw) 藏在屏幕外，
+       打开时由思源给元素写一个内联 transform。插件面板里点「打开原文」后，
+       文档其实已经在下面打开了，但侧栏还盖在最上层，看起来就像没反应。
+       这里按思源自己的关闭方式做 DOM 兜底：清掉内联 transform，并在
+       过渡结束后再藏遮罩。遮罩不能立刻藏 —— 侧栏还在做滑出动画，提前抽掉
+       半透明黑底会闪一下；思源自己也是等 TIMEOUT_TRANSITION 之后才隐藏。 */
+    _closeMobileSidePanels() {
+      if (typeof document === "undefined") return;
+      ["sidebar", "sidebarRight"].forEach((id) => {
+        const panel = document.getElementById(id);
+        if (panel && panel.style.transform) {
+          panel.style.removeProperty("transform");
+        }
+      });
+      const mask = document.querySelector(".side-mask");
+      if (mask) {
+        mask.style.opacity = "";
+        if (this._mobileMaskTimer) clearTimeout(this._mobileMaskTimer);
+        this._mobileMaskTimer = window.setTimeout(() => {
+          /* 等待期间用户又拉开了侧栏：别再把它盖回去 */
+          const reopened = ["sidebar", "sidebarRight"].some((id) => {
+            const panel = document.getElementById(id);
+            return !!(panel && panel.style.transform);
+          });
+          if (!reopened) mask.classList.add("fn__none");
+          this._mobileMaskTimer = 0;
+        }, 320);
+      }
+    }
+
+    /* 移动端打开块。优先用 openMobileFileById：
+       公共 API 返回 Promise<boolean>，能真实反映「打开成功 / 找不到块 / 打开失败」，
+       失败后还能拿根文档 ID 再试一次。成功时它内部已经调用 closePanel()
+       收起侧栏，这里只做一层延迟兜底。
+       只有它不存在（很老的版本）才退回 openFileByURL —— 后者只要 URL 解析出块就
+       同步返回 true，底层打开失败也拿不到信号，不能用来判断成功与否。 */
+    _openMobileBlock(raw) {
+      const mobileOpen =
+        typeof openMobileFileById === "function"
+          ? openMobileFileById
+          : typeof window !== "undefined" &&
+            window.siyuan &&
+            typeof window.siyuan.openMobileFileById === "function"
+          ? window.siyuan.openMobileFileById
+          : null;
+      const openByApi = (blockId) => {
+        if (typeof mobileOpen !== "function") return Promise.resolve(false);
+        try {
+          const result = mobileOpen(
+            this.app,
+            blockId,
+            ["cb-get-hl", "cb-get-context", "cb-get-rootscroll"],
+            "start"
+          );
+          if (result && typeof result.then === "function") {
+            return Promise.resolve(result)
+              .then((ok) => {
+                /* 公共 API 把内部 tabs 的 "success" / "invalid" / "failed" /
+                   "cancelled" 统一折成布尔值；这里仍兼容旧版直接返回字符串的情况。
+                   只有明确的成功（或旧版无返回值的 undefined）才算打开，
+                   "cancelled" 表示用户中途取消，不能当成成功去收侧栏。 */
+                if (ok === "success" || ok === true) return true;
+                if (ok === undefined || ok === null) return true;
+                return false;
+              })
+              .catch(() => false);
+          }
+          if (result === "success" || result === true) return Promise.resolve(true);
+          /* 3.3.x 的 openMobileFileById 不返回值：视为已经发起打开 */
+          if (result === undefined || result === null) return Promise.resolve(true);
+          return Promise.resolve(false);
+        } catch (e) {
+          return Promise.resolve(false);
+        }
+      };
+      const openByUrl = (blockId) => {
+        if (
+          typeof window === "undefined" ||
+          typeof window.openFileByURL !== "function"
+        ) {
+          return false;
+        }
+        try {
+          return window.openFileByURL(`siyuan://blocks/${blockId}`) === true;
+        } catch (e) {
+          return false;
+        }
+      };
+      const tryOpen = async (blockId) => {
+        const ok =
+          typeof mobileOpen === "function"
+            ? await openByApi(blockId)
+            : openByUrl(blockId);
+        if (ok) this._closeMobileSidePanels();
+        return ok;
+      };
+      Promise.resolve()
+        .then(() => tryOpen(raw))
+        .then(async (ok) => {
+          if (ok) return;
+          /* 普通段落块在部分旧版本里需要传根文档 ID 才能打开，
+             失败时查一次 root_id 再试，避免手机上点了没反应。 */
+          const rootId = await this._rootIdOf(raw);
+          if (!rootId || rootId === raw) {
+            showMessage(`${NAME}：打开原文失败，请稍后再试`);
+            return;
+          }
+          const retried = await tryOpen(rootId);
+          if (!retried) {
+            showMessage(`${NAME}：打开原文失败，请稍后再试`);
+          }
+        })
+        .catch((e) => {
+          showMessage(
+            `${NAME}：打开原文失败：${e && e.message ? e.message : e}`
+          );
+        });
+    }
+
     /* 打开某条数据对应的块（并高亮它）。
        记录的 id 带前缀，取真实块 ID 前先剥掉：
          lifelog 那套是 `lifelog_dock_<段落块ID>`，文档那套是 `cal_doc_<文档块ID>`。
@@ -15595,6 +16170,11 @@
         .replace(/^cal_doc_/, "");
       if (!this._validId(raw)) {
         showMessage(`${NAME}：这条数据找不到对应的块`);
+        return;
+      }
+      /* 移动端：openTab 不会打开文档，改走移动端专用的打开逻辑。 */
+      if (this._isMobileFrontend()) {
+        this._openMobileBlock(raw);
         return;
       }
       if (typeof openTab !== "function") {
@@ -16073,11 +16653,27 @@
           );
         });
 
-        html += `<div class="north-lifelog-lv-day">
-            <div class="north-lifelog-lv-head">
+        /* 一天默认折叠成一行摘要（日期 + 条数 + 历时），点开才铺开当天的
+           类型小结、24 小时条和逐条清单 —— 不折叠时几十条记录会把
+           其它日期全挤到屏幕外，翻起来很费劲。 */
+        const expanded = this._dockListExpanded.has(date);
+        html += `<div class="north-lifelog-lv-day${
+          expanded ? " is-expanded" : " is-collapsed"
+        }" data-lv-day="${esc(date)}">
+            <div class="north-lifelog-lv-head" role="button" tabindex="0" data-lv-toggle="${esc(
+              date
+            )}" aria-expanded="${expanded ? "true" : "false"}" data-tip="${
+              expanded ? "收起这一天" : "展开这一天"
+            }">
                 <span class="north-lifelog-lv-date">${esc(date)}<span class="north-lifelog-lv-week">${dayLabel}</span></span>
-                <span class="north-lifelog-lv-sum">${items.length} 条${span > 0 ? ` · 历时 ${fmtDur(span)}` : ""}</span>
+                <span class="north-lifelog-lv-headright">
+                    <span class="north-lifelog-lv-sum">${items.length} 条${
+                      span > 0 ? ` · 历时 ${fmtDur(span)}` : ""
+                    }</span>
+                    <svg class="north-lifelog-lv-chev" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
             </div>
+            <div class="north-lifelog-lv-daybody">
             ${
               top.length
                 ? `<div class="north-lifelog-lv-legend">${top
@@ -16115,9 +16711,50 @@
                 </div>`;
               })
               .join("")}</div>
+            </div>
         </div>`;
       });
       box.innerHTML = html;
+      this._bindLifeLogDockList(box);
+    }
+
+    /* 侧栏清单视图：点日期标题行折叠 / 展开这一天。
+       只切 DOM 上的 class，不整页重绘 —— 重绘会把滚动位置带回顶部，
+       在清单里翻到一半再点开某天就会"跳一下"。 */
+    _bindLifeLogDockList(box) {
+      if (!box || box._dockListBound) return;
+      box._dockListBound = true;
+      const toggle = (dateKey) => {
+        if (!dateKey) return;
+        if (this._dockListExpanded.has(dateKey)) this._dockListExpanded.delete(dateKey);
+        else this._dockListExpanded.add(dateKey);
+        const day = box.querySelector(
+          `[data-lv-day="${String(dateKey).replace(/"/g, '\\"')}"]`
+        );
+        if (!day) return;
+        const expanded = this._dockListExpanded.has(dateKey);
+        day.classList.toggle("is-expanded", expanded);
+        day.classList.toggle("is-collapsed", !expanded);
+        const head = day.querySelector("[data-lv-toggle]");
+        if (head) {
+          head.setAttribute("aria-expanded", expanded ? "true" : "false");
+          head.setAttribute("data-tip", expanded ? "收起这一天" : "展开这一天");
+        }
+      };
+      box.addEventListener("click", (e) => {
+        const head = e.target.closest && e.target.closest("[data-lv-toggle]");
+        if (!head || !box.contains(head)) return;
+        e.preventDefault();
+        toggle(head.dataset.lvToggle);
+      });
+      /* 标题行是 div[role=button]，补上回车 / 空格，键盘也能开合。 */
+      box.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const head = e.target.closest && e.target.closest("[data-lv-toggle]");
+        if (!head || !box.contains(head)) return;
+        e.preventDefault();
+        toggle(head.dataset.lvToggle);
+      });
     }
 
     /* 悬浮添加按钮：取可用类型。
@@ -16402,95 +17039,410 @@
         return t >= sMs && t <= eMs;
       });
     }
-
-    /* 渲染 Dock 统计视图主入口 */
+    /* 渲染 Dock 统计视图。
+       侧栏只有 260~300px 宽，常见统计面板那套「柱图 + 圆环 + 数字格」在这里
+       既挤又读不出结论。这一页改成轻迹自己的读法 —— **按分组看时间**：
+         1. 主卡：这周期一共记了多久（不是条数 —— 轻迹记的是时间）；
+            下面挂记录天数 / 条数 / 日均 / 已记录比例；
+         2. 「时间占比」：按用户自己的分组（固定 / 成长 / 工作 / 荒废 / 其他）
+            画一张环形图 —— 一个分组一块颜色，跟分组设置里的配色一一对应；
+            环形下面是分组占比清单（色点 + 组名 + 时长 + 百分比 + 进度条），
+            哪一块占了大头，一眼就看出来；
+         3. 「时间去哪了」：**可折叠**的分组 → 类型明细树，展开才铺开，
+            不展开时只占一行，不抢上面那两条主结论；
+         4. 「这一年 · 近 53 周」热力图：整年有没有断档一眼可见。
+       时长口径全部走 _statsTypeDurations —— 与时间轴 / 表格 / 工作台同一把尺，
+       这里看到的分钟数与别处对得上，不会各算各的。 */
     _renderLifeLogDockStats(root) {
       const statsEl = root.querySelector("#north-lifelog-dock-stats");
       if (!statsEl) return;
       if (!this._lifelogDockStatsPeriod) this._lifelogDockStatsPeriod = "week";
       if (!this._lifelogDockStatsAnchor) this._lifelogDockStatsAnchor = new Date();
       const period = this._lifelogDockStatsPeriod;
-      const { start, end, label, bars } = this._computeLifeLogDockPeriod(period, this._lifelogDockStatsAnchor);
+      const anchor = this._lifelogDockStatsAnchor;
+      const { start, end, label } = this._computeLifeLogDockPeriod(period, anchor);
       const records = this._filterLifeLogDockByRange(this._lifelogDockCache || [], start, end);
-      const dayCount = {};
-      records.forEach((r) => {
-        dayCount[r.date] = (dayCount[r.date] || 0) + 1;
+
+      const esc = (s) =>
+        String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const fmtKey = (d) =>
+        d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      /* 时长文案：中文紧凑写法（8时20分 / 37时5分），横条后面挂得下。
+         超过一天也**不进位成天** —— 「1天13时」没人这么读，
+         累计成 37 时 13 分 才是时长统计该有的样子。 */
+      const fmtDurCn = (min) => {
+        const total = Math.max(0, Math.round(min || 0));
+        if (total < 60) return `${total}分`;
+        const h = Math.floor(total / 60);
+        const m = total % 60;
+        return m ? `${h}时${m}分` : `${h}时`;
+      };
+      /* 主数字拆成「数值 + 单位」两段 —— 「33」用大字、「时20分」用小字挂在旁边，
+         比一整串同等字号读起来更像一个数，而不是一行字。 */
+      const fmtDurSplit = (min) => {
+        const total = Math.max(0, Math.round(min || 0));
+        if (total < 60) return { num: `${total}`, unit: "分" };
+        const h = Math.floor(total / 60);
+        const m = total % 60;
+        return { num: `${h}`, unit: m ? `时${m}分` : "时" };
+      };
+
+      /* —— 时长：与时间轴 / 表格 / 工作台同一把尺 —— */
+      const dur = this._statsTypeDurations(records);
+      const typeMin = dur.minutes;
+      const typeCnt = dur.counts;
+      let totalMin = 0;
+      typeMin.forEach((m) => {
+        totalMin += m;
       });
-      const monthCount = {};
+
+      /* —— 天数 / 条数 —— */
+      const daySet = new Set();
       records.forEach((r) => {
-        const m = r.date ? r.date.substring(0, 7) : "";
-        if (m) monthCount[m] = (monthCount[m] || 0) + 1;
+        if (r && r.date) daySet.add(r.date);
       });
-      const maxBar = Math.max(
-        1,
-        ...bars.map((b) => {
-          if (period === "year" || period === "total") {
-            return monthCount[(b.year || b.date.getFullYear()) + "-" + String(b.month).padStart(2, "0")] || 0;
-          }
-          return dayCount[b.key] || 0;
-        })
+      const coveredDays = daySet.size;
+      const totalCount = records.length;
+
+      /* 覆盖率的分母：当前周期只算到今天（周一早上看本周，
+         分母里塞着 6 个还没到的日子，比例永远上不去），历史周期算满。 */
+      const todayKey = this._calKey(new Date());
+      const startKey = this._calKey(start);
+      const endKey = this._calKey(end);
+      const denomDays =
+        todayKey >= startKey && todayKey <= endKey
+          ? Math.round(
+              (new Date(todayKey + "T00:00:00").getTime() -
+                new Date(startKey + "T00:00:00").getTime()) /
+                86400000
+            ) + 1
+          : Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+      const coverPct = Math.min(
+        100,
+        Math.round((coveredDays / Math.max(1, denomDays)) * 100)
       );
-      const barHtml = bars
-        .map((b) => {
-          let cnt = 0;
-          if (period === "year") cnt = monthCount[b.date.getFullYear() + "-" + String(b.month).padStart(2, "0")] || 0;
-          else if (period === "total") cnt = monthCount[(b.year || b.date.getFullYear()) + "-" + String(b.month).padStart(2, "0")] || 0;
-          else cnt = dayCount[b.key] || 0;
-          const percentage = maxBar > 0 ? Math.round((cnt / maxBar) * 100) : 0;
-          const tooltip = `${b.key}: ${cnt}条`;
-          return `<div class="north-shuoshuo-daily-bar" data-lumina-tip="${tooltip}">
-                    <div class="north-shuoshuo-daily-bar-bg">
-                        <div class="north-shuoshuo-daily-bar-fill" style="height: ${percentage}%"></div>
-                    </div>
-                    <span class="north-shuoshuo-daily-bar-count">${cnt}</span>
-                    <span class="north-shuoshuo-daily-bar-label">${b.label}</span>
+      /* 日均摊到**已过的这些天**（含没记录的天）——
+         「这段时间平均每天投入多少」才是日均该答的问题；
+         只按有记录的天摊，读起来会像"每天都记满"。 */
+      const avgMin = denomDays > 0 ? totalMin / denomDays : 0;
+
+      /* —— 「只记录」口径的记录不计入时长，但记录本身还在 ——
+         说清楚这条，数字才不至于看着像丢了什么。 —— */
+      let offCount = 0;
+      records.forEach((r) => {
+        if (this._typeStatRole(r && r.type) === "off") offCount += 1;
+      });
+
+      /* —— 类型分组 → 类型：插件自己的层级（与「图谱」同一套） ——
+         同名类型以先出现的分组为准（与 _calMapGroupOf 同口径），
+         没归到任何分组的类型收进「未分组」。 —— */
+      const groupOf = new Map();
+      (this.data.typeGroups || []).forEach((g) => {
+        const gname = String((g && g.name) || "").trim() || "未分组";
+        (g.items || []).forEach((it) => {
+          const tname = String((it && it.name) || "").trim();
+          if (!tname || groupOf.has(tname)) return;
+          groupOf.set(tname, gname);
+        });
+      });
+      const groups = [];
+      const groupIndex = new Map();
+      (this.data.typeGroups || []).forEach((g) => {
+        const gname = String((g && g.name) || "").trim() || "未分组";
+        if (groupIndex.has(gname)) return;
+        groupIndex.set(gname, groups.length);
+        groups.push({ name: gname, color: (g && g.color) || "", types: [] });
+      });
+      let otherGroup = null;
+      typeMin.forEach((m, tname) => {
+        const cnt = typeCnt.get(tname) || 0;
+        if (!cnt) return;
+        const gname = groupOf.get(tname) || "";
+        let g = null;
+        if (gname) {
+          const idx = groupIndex.get(gname);
+          if (idx != null) g = groups[idx];
+        }
+        if (!g) {
+          if (!otherGroup) {
+            otherGroup = { name: "未分组", color: "", types: [] };
+            groups.push(otherGroup);
+          }
+          g = otherGroup;
+        }
+        g.types.push({
+          name: tname,
+          min: m,
+          cnt,
+          color: this._dockTypeColor(tname) || "",
+        });
+      });
+
+      /* —— 分组级汇总（环形图 + 占比清单的数据源） ——
+         分组顺序 = 用户在设置里排的顺序（固定 → 成长 → 工作 → 荒废 → 其他），
+         那套顺序本身就是用户对生活重要性的排序，不按数字重排；
+         环形图与清单按**时长占比降序**，谁吃掉了大头谁排前面 —— 
+         占比图讲的是「谁多谁少」，所以那张图里按数字排。 —— */
+      const groupRows = groups
+        .filter((g) => g.types.length > 0)
+        .map((g) => ({
+          name: g.name,
+          color: this._dockGroupColor(g),
+          min: g.types.reduce((s, t) => s + t.min, 0),
+          cnt: g.types.reduce((s, t) => s + t.cnt, 0),
+          types: g.types,
+        }))
+        .sort((a, b) => b.min - a.min || b.cnt - a.cnt);
+
+      /* 组内按时长降序；每组只铺 3 个类型，其余合成一行 ——
+         窄栏里铺满十几行谁都读不下去，「时间花在哪」只需要看清大头。 */
+      const maxTypeMin = Math.max(
+        1,
+        ...groupRows.map((g) => Math.max(0, ...g.types.map((t) => t.min)))
+      );
+      /* 整段没有可算时长的记录时，别铺一排空分组 —— 直接说没东西可看。 */
+      const hasTree = groupRows.length > 0;
+      const treeHtml = hasTree
+        ? groupRows
+            .map((g) => {
+              const gMin = g.types.reduce((s, t) => s + t.min, 0);
+              const sorted = g.types.slice().sort((a, b) => b.min - a.min);
+              /* 前 3 个类型都留下（包括 0 时长的 —— 那通常是被设成
+                 「只记录」的类型，它确实没有时长，但条数在那里，不能装作没有） */
+              const shown = sorted.slice(0, 3);
+              const rest = sorted.filter((t) => shown.indexOf(t) < 0);
+              const restMin = rest.reduce((s, t) => s + t.min, 0);
+              const rows = shown
+                .map(
+                  (t) => `<div class="north-dock-st-trow" data-tip="${esc(t.name)} · ${t.cnt} 条 · ${esc(
+                    fmtDurCn(t.min)
+                  )}">
+                    <span class="north-dock-st-tname"><i class="north-dock-st-dot" style="background:${esc(
+                      t.color
+                    )}"></i>${esc(t.name)}</span>
+                    <span class="north-dock-st-tval">${
+                      t.min > 0 ? esc(fmtDurCn(t.min)) : "—"
+                    }</span>
+                    <span class="north-dock-st-ttrack"><i style="width:${Math.max(
+                      2,
+                      Math.round((t.min / maxTypeMin) * 100)
+                    )}%;background:${esc(t.color)}"></i></span>
+                  </div>`
+                )
+                .join("");
+              const restRow = rest.length
+                ? `<div class="north-dock-st-trow is-rest" data-tip="${rest
+                    .map((t) => `${t.name} · ${t.cnt} 条`)
+                    .join(" / ")}">
+                    <span class="north-dock-st-tname">其他 ${rest.length} 项</span>
+                    <span class="north-dock-st-tval">${
+                      restMin > 0 ? esc(fmtDurCn(restMin)) : "—"
+                    }</span>
+                    <span class="north-dock-st-ttrack"><i style="width:${Math.max(
+                      2,
+                      Math.round((restMin / maxTypeMin) * 100)
+                    )}%;background:var(--b3-theme-on-surface-light)"></i></span>
+                  </div>`
+                : "";
+              /* 组头只在组里有多个类型时给合计 —— 只挂一个类型时，
+                 那个数字与下面那行完全重复，白占一行。 */
+              return `<div class="north-dock-st-grp">
+                  <div class="north-dock-st-grphead">
+                    <span class="north-dock-st-grpdot" style="background:${esc(g.color)}"></span>
+                    <span class="north-dock-st-grpname">${esc(g.name)}</span>
+                    ${
+                      g.types.length > 1
+                        ? `<span class="north-dock-st-grpval">${esc(fmtDurCn(gMin))}</span>`
+                        : ""
+                    }
+                  </div>
+                  ${rows}${restRow}
                 </div>`;
+            })
+            .join("")
+        : `<div class="north-dock-st-empty">这段时间还没有能算出时长的记录</div>`;
+
+      /* —— 环形图：按分组着色，一组一块 —— */
+      const donutRows = groupRows.filter((g) => g.min > 0);
+      const DONUT_S = 120;
+      const DONUT_C = DONUT_S / 2;
+      const DONUT_R = 44;
+      const DONUT_CIRC = 2 * Math.PI * DONUT_R;
+      const DONUT_GAP = donutRows.length > 1 ? 2 : 0;
+      let donutAcc = 0;
+      const donutSegs = donutRows
+        .map((g) => {
+          const frac = totalMin > 0 ? g.min / totalMin : 0;
+          const len = Math.max(0, frac * DONUT_CIRC - DONUT_GAP);
+          const seg = `<circle cx="${DONUT_C}" cy="${DONUT_C}" r="${DONUT_R}" fill="none" stroke-width="15" style="stroke:${g.color}" stroke-dasharray="${len.toFixed(2)} ${(
+            DONUT_CIRC - len
+          ).toFixed(2)}" stroke-dashoffset="${(-donutAcc).toFixed(2)}" class="north-dock-st-donut-seg" data-tip="${esc(
+            `${g.name} · ${fmtDurCn(g.min)} · ${(frac * 100).toFixed(1)}%`
+          )}"></circle>`;
+          donutAcc += frac * DONUT_CIRC;
+          return seg;
         })
         .join("");
-      const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
-      const uniqueDays = Object.keys(dayCount).length;
-      const totalCount = records.length;
-      const avgPerDay = (totalCount / periodDays).toFixed(1);
-      const avgGap = totalCount > 1 ? (periodDays / (totalCount - 1)).toFixed(1) : "0.0";
-      const heatHtml = this._renderLifeLogDockHeatmap(this._lifelogDockStatsAnchor);
+      const donutHtml = donutRows.length
+        ? `<div class="north-dock-st-donut">
+              <svg viewBox="0 0 ${DONUT_S} ${DONUT_S}" role="img" aria-label="分组时长占比环形图">
+                <g transform="rotate(-90 ${DONUT_C} ${DONUT_C})">${donutSegs}</g>
+              </svg>
+              <div class="north-dock-st-donut-center">
+                <b>${esc(fmtDurCn(totalMin))}</b>
+                <span>${donutRows.length} 个分组有时长</span>
+              </div>
+            </div>`
+        : "";
+
+      /* —— 分组占比清单：色点 + 组名 + 时长 + 百分比 + 进度条 —— */
+      const legendHtml = groupRows.length
+        ? groupRows
+            .map((g) => {
+              const frac = totalMin > 0 ? (g.min / totalMin) * 100 : 0;
+              return `<div class="north-dock-st-lg" data-tip="${esc(
+                `${g.name} · ${g.cnt} 条 · ${fmtDurCn(g.min)}`
+              )}">
+                <i class="north-dock-st-lg-dot" style="background:${esc(g.color)}"></i>
+                <span class="north-dock-st-lg-name">${esc(g.name)}</span>
+                <span class="north-dock-st-lg-val">${
+                  g.min > 0 ? esc(fmtDurCn(g.min)) : "—"
+                }</span>
+                <span class="north-dock-st-lg-pct">${frac.toFixed(1)}%</span>
+                <span class="north-dock-st-lg-track"><i style="width:${Math.max(
+                  2,
+                  Math.round(frac)
+                )}%;background:${esc(g.color)}"></i></span>
+              </div>`;
+            })
+            .join("")
+        : "";
+
+      /* 折叠状态下，标题行右侧仍报一句「谁占了大头」——
+         收起来不等于把信息藏没了，点开之前先给个结论。 */
+      const treeHint = groupRows.length
+        ? groupRows
+            .slice(0, 3)
+            .map((g) => {
+              const frac = totalMin > 0 ? ((g.min / totalMin) * 100).toFixed(0) : 0;
+              return `${g.name} ${frac}%`;
+            })
+            .join(" · ")
+        : "";
+
+      const heatHtml = this._renderLifeLogDockHeatmap(anchor);
+
       statsEl.innerHTML = `
-            <div class="north-lifelog-dock-stat-periods">
-                <button class="north-lifelog-dock-stat-period ${period === "week" ? "active" : ""}" data-period="week">周</button>
-                <button class="north-lifelog-dock-stat-period ${period === "month" ? "active" : ""}" data-period="month">月</button>
-                <button class="north-lifelog-dock-stat-period ${period === "year" ? "active" : ""}" data-period="year">年</button>
-            </div>
-            <div class="north-lifelog-dock-stat-nav">
-                <button class="north-lifelog-dock-stat-nav-btn" id="lifelog-dock-stat-prev"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><use xlink:href="#iconLeft"></use></svg></button>
-                <span class="north-lifelog-dock-stat-nav-label">${label}</span>
-                <button class="north-lifelog-dock-stat-nav-btn" id="lifelog-dock-stat-next"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><use xlink:href="#iconRight"></use></svg></button>
-            </div>
-            <div class="north-lifelog-dock-stat-chart">
-                <div class="north-lifelog-dock-stat-bars">${barHtml}</div>
-            </div>
-            <div class="north-lifelog-dock-stat-cards">
-                <div class="north-lifelog-dock-stat-card">
-                    <div class="north-lifelog-dock-stat-card-value">${totalCount} <span class="north-lifelog-dock-stat-card-unit">次</span></div>
-                    <div class="north-lifelog-dock-stat-card-label">记录次数</div>
-                </div>
-                <div class="north-lifelog-dock-stat-card">
-                    <div class="north-lifelog-dock-stat-card-value">${uniqueDays} <span class="north-lifelog-dock-stat-card-unit">天</span></div>
-                    <div class="north-lifelog-dock-stat-card-label">记录天数</div>
-                </div>
-                <div class="north-lifelog-dock-stat-card">
-                    <div class="north-lifelog-dock-stat-card-value">${avgPerDay} <span class="north-lifelog-dock-stat-card-unit">次</span></div>
-                    <div class="north-lifelog-dock-stat-card-label">每日平均</div>
-                </div>
-                <div class="north-lifelog-dock-stat-card">
-                    <div class="north-lifelog-dock-stat-card-value">${avgGap} <span class="north-lifelog-dock-stat-card-unit">天</span></div>
-                    <div class="north-lifelog-dock-stat-card-label">平均间隔</div>
+            <div class="north-dock-st-top">
+                <div class="north-dock-st-seg">
+                    <button class="north-dock-st-seg-btn ${
+                      period === "week" ? "is-active" : ""
+                    }" data-period="week" type="button">周</button>
+                    <button class="north-dock-st-seg-btn ${
+                      period === "month" ? "is-active" : ""
+                    }" data-period="month" type="button">月</button>
+                    <button class="north-dock-st-seg-btn ${
+                      period === "year" ? "is-active" : ""
+                    }" data-period="year" type="button">年</button>
                 </div>
             </div>
-            <div class="north-lifelog-dock-stat-heatmap">
-                <div class="north-lifelog-dock-stat-heatmap-title">统计 ›</div>
+            <div class="north-dock-st-nav">
+                <button class="north-dock-st-nav-btn" id="lifelog-dock-stat-prev" type="button" aria-label="上一个周期">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13"><use xlink:href="#iconLeft"></use></svg>
+                </button>
+                <span class="north-dock-st-nav-label">${esc(label)}</span>
+                <button class="north-dock-st-nav-btn" id="lifelog-dock-stat-next" type="button" aria-label="下一个周期">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13"><use xlink:href="#iconRight"></use></svg>
+                </button>
+            </div>
+
+            <div class="north-dock-st-hero">
+                <div class="north-dock-st-hero-top">
+                    <span class="north-dock-st-hero-dates">这段时间记了</span>
+                    <span class="north-dock-st-hero-badge"><b>${coveredDays}</b> / ${denomDays} 天</span>
+                </div>
+                <div class="north-dock-st-hero-main">
+                    <span class="north-dock-st-hero-lead">
+                        ${
+                          totalCount > 0
+                            ? (() => {
+                                const d = fmtDurSplit(totalMin);
+                                return `<span class="north-dock-st-hero-num">${esc(
+                                  d.num
+                                )}</span><span class="north-dock-st-hero-unit">${esc(
+                                  d.unit
+                                )}</span>`;
+                              })()
+                            : `<span class="north-dock-st-hero-num">0</span><span class="north-dock-st-hero-unit">分</span>`
+                        }
+                    </span>
+                    <span class="north-dock-st-hero-kpis">
+                        ${
+                          totalCount > 0
+                            ? `<span class="north-dock-st-kpi"><i>日均</i><b>${esc(
+                                fmtDurCn(avgMin)
+                              )}</b></span>`
+                            : ""
+                        }
+                        <span class="north-dock-st-kpi"><i>条数</i><b>${totalCount}</b></span>
+                    </span>
+                </div>
+                <div class="north-dock-st-covrow">
+                    <div class="north-dock-st-cov">
+                        <i style="width:${coverPct}%"></i>
+                    </div>
+                    <span class="north-dock-st-covpct">${coverPct}%</span>
+                </div>
+                ${
+                  offCount
+                    ? `<div class="north-dock-st-hero-note is-off"><b>${offCount}</b> 条按「只记录」口径，不计入时长</div>`
+                    : ""
+                }
+                ${
+                  totalCount === 0
+                    ? `<div class="north-dock-st-hero-note is-off">这段时间还没有记录</div>`
+                    : ""
+                }
+            </div>
+
+            <div class="north-dock-st-card">
+                <div class="north-dock-st-cardhead">
+                    <span class="north-dock-st-cardtitle">时间占比</span>
+                    <span class="north-dock-st-cardsub">按你的分组</span>
+                </div>
+                ${donutHtml}
+                <div class="north-dock-st-legend">${legendHtml}</div>
+                ${
+                  legendHtml
+                    ? ""
+                    : `<div class="north-dock-st-empty">这段时间还没有能算出时长的记录</div>`
+                }
+            </div>
+
+            <div class="north-dock-st-card north-dock-st-fold ${
+              this.data.lifelogStatsTreeOpen === true ? "" : "is-folded"
+            }">
+                <div class="north-dock-st-cardhead is-toggle" data-dock-stat-fold="1">
+                    <span class="north-dock-st-cardtitle">时间去哪了</span>
+                    <span class="north-dock-st-cardsub">${
+                      this.data.lifelogStatsTreeOpen === true ? "按类型看明细" : esc(treeHint)
+                    }</span>
+                    <svg class="north-dock-st-chev" viewBox="0 0 24 24" width="13" height="13"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="north-dock-st-foldbody">
+                    <div class="north-dock-st-tree">${treeHtml}</div>
+                </div>
+            </div>
+
+            <div class="north-dock-st-card north-dock-st-heat">
+                <div class="north-dock-st-cardhead">
+                    <span class="north-dock-st-cardtitle">这一年</span>
+                    <span class="north-dock-st-cardsub">近 53 周</span>
+                </div>
                 ${heatHtml}
             </div>
         `;
-      statsEl.querySelectorAll(".north-lifelog-dock-stat-period").forEach((btn) => {
+      statsEl.querySelectorAll(".north-dock-st-seg-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           this._lifelogDockStatsPeriod = btn.dataset.period;
           this._lifelogDockStatsAnchor = new Date();
@@ -16502,16 +17454,30 @@
       if (prevBtn && period !== "total") {
         prevBtn.addEventListener("click", () => this._navLifeLogDockStats(-1));
       } else if (prevBtn) {
-        prevBtn.style.opacity = "0.3";
         prevBtn.disabled = true;
       }
       if (nextBtn && period !== "total") {
         nextBtn.addEventListener("click", () => this._navLifeLogDockStats(1));
       } else if (nextBtn) {
-        nextBtn.style.opacity = "0.3";
         nextBtn.disabled = true;
       }
+      /* 「时间去哪了」折叠 / 展开：只切 class，不整页重画 —— */
+      const foldBtn = statsEl.querySelector("[data-dock-stat-fold]");
+      if (foldBtn) {
+        foldBtn.addEventListener("click", () => {
+          const card = foldBtn.closest(".north-dock-st-fold");
+          if (!card) return;
+          const folded = card.classList.toggle("is-folded");
+          this.data.lifelogStatsTreeOpen = !folded;
+          /* 标题行右侧那句话跟着换：展开时说明里面是什么，
+             收起时直接给结论（谁占了大头）。 */
+          const sub = foldBtn.querySelector(".north-dock-st-cardsub");
+          if (sub) sub.textContent = folded ? treeHint : "按类型看明细";
+          this._persist("保存统计折叠状态");
+        });
+      }
     }
+
 
     /* 统计 anchor 周期加减 */
     _navLifeLogDockStats(delta) {
@@ -16527,42 +17493,93 @@
 
     /* 渲染底部热力图（近 12 个月） */
     _renderLifeLogDockHeatmap(anchor) {
+      /* 「近 53 周」网格（GitHub 贡献图那种）：列 = 周、行 = 星期。
+         侧栏只有 260~300px，53 列挤成一行时每格不到 4px，只能看出"有 / 没有"；
+         所以拆成上下两段（27 + 26 周），每格约 6~7px，月份标记跟着各自那段走，
+         连续的空白期 / 连记几天依然一眼能看出来。
+         从 anchor 往前推满 53 周，最后一段的最后一列是本周，右侧不留半截。 */
       const a = anchor || new Date();
-      const year = a.getFullYear();
-      const month = a.getMonth();
-      const monthNames = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"];
-      const dayCount = {};
+      const dayCount = new Map();
       (this._lifelogDockCache || []).forEach((r) => {
-        if (!r.date) return;
-        dayCount[r.date] = (dayCount[r.date] || 0) + 1;
+        if (!r || !r.date) return;
+        dayCount.set(r.date, (dayCount.get(r.date) || 0) + 1);
       });
-      const maxDay = Math.max(1, ...Object.values(dayCount));
-      const renderMonth = (offset) => {
-        const m = month + offset;
-        const d = new Date(year, m, 1);
-        const y = d.getFullYear();
-        const mo = d.getMonth();
-        const daysInMonth = new Date(y, mo + 1, 0).getDate();
-        const firstDow = d.getDay();
+      const counts = Array.from(dayCount.values());
+      const maxDay = Math.max(1, ...counts);
+      const keyOf = (d) =>
+        d.getFullYear() +
+        "-" +
+        String(d.getMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(d.getDate()).padStart(2, "0");
+      /* 把本周日当成最后一列的最后一行，往前数 52 周 */
+      const endDay = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+      const endDow = endDay.getDay();
+      endDay.setDate(endDay.getDate() + (6 - endDow));
+      const startDay = new Date(endDay);
+      startDay.setDate(startDay.getDate() - 7 * 52 - 6);
+      const weeks = [];
+      let activeDays = 0;
+      const cursor = new Date(startDay);
+      for (let w = 0; w < 53; w++) {
         const cells = [];
-        for (let i = 0; i < firstDow; i++) cells.push('<div class="north-lifelog-dock-stat-heatmap-cell empty"></div>');
-        for (let day = 1; day <= daysInMonth; day++) {
-          const key = y + "-" + String(mo + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0");
-          const cnt = dayCount[key] || 0;
-          let level = "";
-          if (cnt > 0) {
-            const lvl = Math.min(4, Math.ceil((cnt / maxDay) * 4));
-            level = "level-" + lvl;
-          }
-          cells.push(`<div class="north-lifelog-dock-stat-heatmap-cell ${level}" data-tip="${key} · ${cnt > 0 ? cnt + " 条记录" : "暂无记录"}"></div>`);
+        for (let d = 0; d < 7; d++) {
+          const key = keyOf(cursor);
+          const future = cursor.getTime() > new Date().getTime();
+          const n = future ? 0 : dayCount.get(key) || 0;
+          if (n > 0) activeDays += 1;
+          let level = 0;
+          if (n > 0) level = Math.min(4, Math.ceil((n / maxDay) * 4));
+          cells.push(
+            `<span class="north-dock-st-heat-cell${
+              future ? " is-future" : ""
+            }${level ? " lv-" + level : ""}" data-tip="${key} · ${
+              n ? n + " 条" : "没有记录"
+            }"></span>`
+          );
+          cursor.setDate(cursor.getDate() + 1);
         }
-        return `<div class="north-lifelog-dock-stat-heatmap-month">
-                    <div class="north-lifelog-dock-stat-heatmap-month-title">${monthNames[mo]}</div>
-                    <div class="north-lifelog-dock-stat-heatmap-grid">${cells.join("")}</div>
-                </div>`;
-      };
-      return `<div class="north-lifelog-dock-stat-heatmap-row">
-            ${Array.from({ length: 12 }, (_, i) => renderMonth(i - month)).join("")}
+        const colStart = new Date(cursor);
+        colStart.setDate(colStart.getDate() - 7);
+        weeks.push({ cells, month: colStart.getMonth() });
+      }
+      const blocks = [];
+      const chunkSize = 27;
+      for (let i = 0; i < weeks.length; i += chunkSize) {
+        const chunk = weeks.slice(i, i + chunkSize);
+        const markItems = [];
+        let lastMonth = -1;
+        chunk.forEach((wk, idx) => {
+          if (wk.month === lastMonth) return;
+          lastMonth = wk.month;
+          /* 段首那个月往往只剩一两周，紧跟着就是下个月：
+             两个标签会叠在一起。间距不足 3 列时用后一个顶掉前一个，
+             留下真正占满这一段的新月份。 */
+          const prev = markItems[markItems.length - 1];
+          const item = { idx, month: lastMonth };
+          if (prev && idx - prev.idx < 3) markItems[markItems.length - 1] = item;
+          else markItems.push(item);
+        });
+        const marks = markItems.map((m) => {
+          const pct = (m.idx / chunk.length) * 100;
+          /* 靠近右端的月份标签改成右对齐，避免最后一个月被卡片裁掉 */
+          return `<span class="north-dock-st-heat-mark" style="left:${pct}%;${
+            pct > 82 ? "transform:translateX(-100%)" : ""
+          }">${m.month + 1}月</span>`;
+        });
+        blocks.push(`<div class="north-dock-st-heat-block">
+            <div class="north-dock-st-heat-marks">${marks.join("")}</div>
+            <div class="north-dock-st-heat-grid" style="grid-template-columns:repeat(${chunk.length},minmax(0,1fr))">${chunk
+              .map((wk) => `<div class="north-dock-st-heat-col">${wk.cells.join("")}</div>`)
+              .join("")}</div>
+          </div>`);
+      }
+      return `<div class="north-dock-st-heat">
+            ${blocks.join("")}
+            <div class="north-dock-st-heat-foot">
+                <span>近一年记了 ${activeDays} 天</span>
+                <span class="north-dock-st-heat-legend">少<i class="lv-0"></i><i class="lv-1"></i><i class="lv-2"></i><i class="lv-3"></i><i class="lv-4"></i>多</span>
+            </div>
         </div>`;
     }
 

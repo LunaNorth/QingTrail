@@ -2029,148 +2029,522 @@
     padding: 12px 16px 20px;
     background: var(--b3-theme-background);
 }
-.north-lifelog-dock-stat-periods {
+
+/* —— 顶部：周 / 月 / 年分段 + 周期导航 —— */
+.north-dock-st-top { margin-bottom: 10px; }
+.north-dock-st-seg {
     display: flex;
-    background: color-mix(in srgb, var(--b3-theme-surface) 60%, transparent);
-    border-radius: 8px;
+    gap: 2px;
     padding: 2px;
-    margin-bottom: 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--b3-theme-surface) 55%, transparent);
 }
-.north-lifelog-dock-stat-period {
+.north-dock-st-seg-btn {
     flex: 1;
+    padding: 5px 0;
     border: none;
+    border-radius: 6px;
     background: transparent;
     color: var(--b3-theme-on-surface-light);
-    padding: 6px 0;
-    font-size: 13px;
     font-family: inherit;
-    border-radius: 6px;
+    font-size: 12.5px;
     cursor: pointer;
-    transition: color 0.15s, background 0.15s;
+    transition: background 0.15s, color 0.15s;
 }
-.north-lifelog-dock-stat-period:hover {
-    color: var(--b3-theme-on-background);
-}
-.north-lifelog-dock-stat-period.active {
+.north-dock-st-seg-btn:hover { color: var(--b3-theme-on-background); }
+.north-dock-st-seg-btn.is-active {
     background: var(--b3-theme-background);
     color: var(--b3-theme-on-background);
     font-weight: 500;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
-.north-lifelog-dock-stat-nav {
+.north-dock-st-nav {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    margin-bottom: 14px;
+    gap: 6px;
+    margin-bottom: 12px;
 }
-.north-lifelog-dock-stat-nav-btn {
-    width: 26px;
-    height: 26px;
+.north-dock-st-nav-btn {
+    width: 22px;
+    height: 22px;
     display: flex;
     align-items: center;
     justify-content: center;
     border: none;
+    border-radius: 5px;
     background: transparent;
     color: var(--b3-theme-on-surface-light);
     cursor: pointer;
-    border-radius: 6px;
 }
-.north-lifelog-dock-stat-nav-btn:hover:not(:disabled) {
+.north-dock-st-nav-btn:hover:not(:disabled) {
     color: var(--b3-theme-primary);
     background: var(--b3-list-hover);
 }
-.north-lifelog-dock-stat-nav-label {
-    font-size: 13px;
+.north-dock-st-nav-btn:disabled { opacity: 0.25; cursor: default; }
+.north-dock-st-nav-label {
+    font-size: 12.5px;
     color: var(--b3-theme-on-surface);
     font-variant-numeric: tabular-nums;
 }
-.north-lifelog-dock-stat-chart {
-    background: color-mix(in srgb, var(--b3-theme-surface) 50%, transparent);
-    border-radius: 10px;
-    padding: 16px 10px 10px;
-    margin-bottom: 14px;
+
+/* —— 主数字卡：一条记录数撑起整张卡，下面是活跃天 / 日均 / 环比 —— */
+.north-dock-st-hero {
+    padding: 13px 14px 12px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+    /* 这张卡是整页的主角，给它一层实底 —— 半透明会让底下的壁纸 /
+       背景图直接透上来，数字压在花纹上，根本读不清。 */
+    background: var(--b3-theme-surface);
+    border: 1px solid color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
 }
-.north-lifelog-dock-stat-bars {
+/* 顶部一行：日期范围 + 有记录天数 —— 先说清"统计的是哪一段" */
+.north-dock-st-hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+}
+.north-dock-st-hero-dates {
+    font-size: 11px;
+    color: var(--b3-theme-on-surface-light);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* 「3 / 6 天」胶囊：右上角一颗，说明这段时间记了几天 */
+.north-dock-st-hero-badge {
+    flex-shrink: 0;
+    font-size: 10px;
+    line-height: 1.7;
+    padding: 0 8px;
+    border-radius: 999px;
+    color: var(--b3-theme-on-surface-light);
+    background: color-mix(in srgb, var(--b3-theme-on-background) 7%, transparent);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-st-hero-badge b {
+    font-weight: 600;
+    color: var(--b3-theme-on-surface);
+}
+.north-dock-st-hero-main {
     display: flex;
     align-items: flex-end;
-    gap: 2px;
-    height: 160px;
+    justify-content: space-between;
+    gap: 12px;
 }
-.north-lifelog-dock-stat-cards {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-bottom: 16px;
-}
-.north-lifelog-dock-stat-card {
-    background: color-mix(in srgb, var(--b3-theme-surface) 50%, transparent);
-    border-radius: 10px;
-    padding: 12px 14px;
-}
-.north-lifelog-dock-stat-card-value {
-    font-size: 22px;
-    font-weight: 600;
-    color: var(--b3-theme-on-background);
-    line-height: 1.2;
-}
-.north-lifelog-dock-stat-card-unit {
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--b3-theme-on-surface-light);
-    margin-left: 2px;
-}
-.north-lifelog-dock-stat-card-label {
-    font-size: 12px;
-    color: var(--b3-theme-on-surface-light);
-    margin-top: 2px;
-}
-.north-lifelog-dock-stat-heatmap-title {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--b3-theme-on-background);
-    margin-bottom: 10px;
-}
-.north-lifelog-dock-stat-heatmap-row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px 8px;
-}
-.north-lifelog-dock-stat-heatmap-month {
+/* 数字 + 单位是一组，整体靠左 —— 别让 flex 把它们撑开 */
+.north-dock-st-hero-lead {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
     min-width: 0;
 }
-.north-lifelog-dock-stat-heatmap-month-title {
+.north-dock-st-hero-num {
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--b3-theme-on-background);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -1px;
+}
+/* 单位跟在数字后面，小一号、灰一点 —— 视线先落在数上 */
+.north-dock-st-hero-unit {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--b3-theme-on-surface-light);
+}
+/* 日均 / 已记录：两个小指标并排挂在主数字右边 */
+.north-dock-st-hero-kpis {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 16px;
+    flex-shrink: 0;
+    text-align: right;
+}
+.north-dock-st-kpi {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    font-size: 10px;
+    color: var(--b3-theme-on-surface-light);
+    white-space: nowrap;
+}
+.north-dock-st-kpi b {
+    font-weight: 600;
     font-size: 12px;
     color: var(--b3-theme-on-surface);
-    text-align: center;
-    margin-bottom: 6px;
+    font-variant-numeric: tabular-nums;
 }
-.north-lifelog-dock-stat-heatmap-grid {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 2px;
+/* 已记录比例：一条细杠，比一串数字更快看出"记得到底密不密" */
+.north-dock-st-cov {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 9%, transparent);
+    overflow: hidden;
 }
-.north-lifelog-dock-stat-heatmap-cell {
-    aspect-ratio: 1;
-    background: color-mix(in srgb, var(--b3-theme-surface) 70%, transparent);
-    border-radius: 3px;
+.north-dock-st-cov i {
+    display: block;
+    height: 100%;
+    min-width: 2px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--b3-theme-primary) 68%, transparent);
 }
-.north-lifelog-dock-stat-heatmap-cell.empty {
-    background: transparent;
+.north-dock-st-covrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 11px;
 }
-.north-lifelog-dock-stat-heatmap-cell.level-1 {
-    background: color-mix(in srgb, var(--b3-theme-primary) 25%, transparent);
+.north-dock-st-covpct {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: var(--b3-theme-on-surface-light);
+    font-variant-numeric: tabular-nums;
 }
-.north-lifelog-dock-stat-heatmap-cell.level-2 {
-    background: color-mix(in srgb, var(--b3-theme-primary) 45%, transparent);
+.north-dock-st-hero-note {
+    margin-top: 6px;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--b3-theme-on-surface-light);
 }
-.north-lifelog-dock-stat-heatmap-cell.level-3 {
-    background: color-mix(in srgb, var(--b3-theme-primary) 70%, transparent);
+.north-dock-st-hero-note b {
+    font-weight: 600;
+    color: var(--b3-theme-on-surface);
 }
-.north-lifelog-dock-stat-heatmap-cell.level-4 {
-    background: var(--b3-theme-primary);
+.north-dock-st-hero-note.is-off {
+    margin-top: 2px;
+    color: color-mix(in srgb, var(--b3-theme-on-surface-light) 90%, transparent);
 }
 
+/* —— 环形图：按分组着色，一组一块 —— */
+.north-dock-st-donut {
+    position: relative;
+    width: 148px;
+    height: 148px;
+    margin: 2px auto 10px;
+}
+.north-dock-st-donut svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.north-dock-st-donut-seg {
+    cursor: default;
+    transition: opacity 0.15s ease;
+}
+.north-dock-st-donut:hover .north-dock-st-donut-seg {
+    opacity: 0.35;
+}
+.north-dock-st-donut:hover .north-dock-st-donut-seg:hover {
+    opacity: 1;
+}
+.north-dock-st-donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    pointer-events: none;
+}
+.north-dock-st-donut-center b {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--b3-theme-on-background);
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-st-donut-center span {
+    font-size: 10px;
+    color: var(--b3-theme-on-surface-light);
+    white-space: nowrap;
+}
+
+/* —— 分组占比清单：色点 + 组名 + 时长 + 百分比 + 进度条 —— */
+.north-dock-st-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.north-dock-st-lg {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 3px 6px;
+}
+.north-dock-st-lg-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+}
+.north-dock-st-lg-name {
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--b3-theme-on-surface);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.north-dock-st-lg-val {
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.north-dock-st-lg-pct {
+    width: 38px;
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-st-lg-track {
+    grid-column: 1 / -1;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
+    overflow: hidden;
+}
+.north-dock-st-lg-track i {
+    display: block;
+    height: 100%;
+    min-width: 3px;
+    border-radius: 2px;
+    transition: opacity 0.15s;
+}
+.north-dock-st-lg:hover .north-dock-st-lg-track i { opacity: 0.75; }
+
+/* —— 分组树：时间都去哪了（组 → 该组的类型） ——
+   层级与「图谱」视图同一套：组名一行，组下的类型各占一行，
+   横条按时长比例，最长的那条占满。 */
+.north-dock-st-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+.north-dock-st-grp + .north-dock-st-grp {
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--b3-theme-on-background) 7%, transparent);
+}
+.north-dock-st-grphead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+}
+.north-dock-st-grpdot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 2px;
+}
+.north-dock-st-grpname {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--b3-theme-on-background);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.north-dock-st-grpval {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--b3-theme-on-surface);
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-st-trow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+    padding: 2px 0 2px 13px;
+}
+.north-dock-st-tname {
+    display: block;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--b3-theme-on-surface);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.north-dock-st-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+.north-dock-st-tval {
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.north-dock-st-ttrack {
+    grid-column: 1 / -1;
+    height: 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
+    overflow: hidden;
+}
+.north-dock-st-ttrack i {
+    display: block;
+    height: 100%;
+    min-width: 3px;
+    border-radius: 3px;
+    transition: opacity 0.15s;
+}
+.north-dock-st-trow:hover .north-dock-st-ttrack i { opacity: 0.75; }
+.north-dock-st-trow.is-rest .north-dock-st-tname {
+    color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 通用卡片 —— */
+.north-dock-st-card {
+    padding: 11px 13px 12px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+    /* 与主卡同一套底色 —— 整页的卡片一起浮在壁纸之上，
+       读数时花纹不会从文字缝里钻出来抢视线。 */
+    background: var(--b3-theme-surface);
+    border: 1px solid color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--b3-theme-on-background) 6%, transparent);
+}
+.north-dock-st-cardhead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 9px;
+}
+.north-dock-st-cardtitle {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--b3-theme-on-background);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.north-dock-st-cardsub {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--b3-theme-on-surface-light);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.north-dock-st-empty {
+    font-size: 11.5px;
+    color: var(--b3-theme-on-surface-light);
+    padding: 4px 0;
+}
+
+/* —— 可折叠卡（「时间去哪了」明细树） ——
+   标题行整行可点，右侧一枚箭头表示展开方向；
+   折叠时把 body 收起来，卡片只剩一行，统计页读起来更利索。 */
+.north-dock-st-fold .north-dock-st-cardhead.is-toggle {
+    cursor: pointer;
+    align-items: center;
+    margin-bottom: 0;
+    user-select: none;
+}
+.north-dock-st-fold .north-dock-st-cardhead.is-toggle:hover .north-dock-st-cardtitle {
+    color: var(--b3-theme-primary);
+}
+.north-dock-st-fold .north-dock-st-cardhead.is-toggle .north-dock-st-cardsub {
+    margin-left: auto;
+}
+.north-dock-st-chev {
+    flex-shrink: 0;
+    color: var(--b3-theme-on-surface-light);
+    transition: transform 0.18s ease;
+}
+.north-dock-st-fold.is-folded .north-dock-st-chev {
+    transform: rotate(-90deg);
+}
+.north-dock-st-foldbody {
+    margin-top: 9px;
+}
+.north-dock-st-fold.is-folded .north-dock-st-foldbody {
+    display: none;
+}
+
+/* —— 年度热力图（53 周 × 7 天，分上下两段） —— */
+.north-dock-st-heat .north-dock-st-cardhead { margin-bottom: 10px; }
+.north-dock-st-heat-block + .north-dock-st-heat-block { margin-top: 9px; }
+.north-dock-st-heat-marks {
+    position: relative;
+    height: 12px;
+    margin-bottom: 4px;
+}
+.north-dock-st-heat-mark {
+    position: absolute;
+    top: 0;
+    font-size: 9px;
+    line-height: 1;
+    color: var(--b3-theme-on-surface-light);
+    transform: translateX(-1px);
+    white-space: nowrap;
+}
+.north-dock-st-heat-grid {
+    display: grid;
+    gap: 2px;
+}
+.north-dock-st-heat-col {
+    min-width: 0;
+    display: grid;
+    grid-template-rows: repeat(7, auto);
+    gap: 2px;
+}
+.north-dock-st-heat-cell {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 7%, transparent);
+}
+.north-dock-st-heat-cell.is-future { background: transparent; }
+.north-dock-st-heat-cell.lv-1 { background: color-mix(in srgb, var(--b3-theme-primary) 24%, transparent); }
+.north-dock-st-heat-cell.lv-2 { background: color-mix(in srgb, var(--b3-theme-primary) 44%, transparent); }
+.north-dock-st-heat-cell.lv-3 { background: color-mix(in srgb, var(--b3-theme-primary) 68%, transparent); }
+.north-dock-st-heat-cell.lv-4 { background: var(--b3-theme-primary); }
+.north-dock-st-heat-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 7px;
+    font-size: 10.5px;
+    color: var(--b3-theme-on-surface-light);
+}
+.north-dock-st-heat-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+.north-dock-st-heat-legend i {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 7%, transparent);
+}
+.north-dock-st-heat-legend i.lv-1 { background: color-mix(in srgb, var(--b3-theme-primary) 24%, transparent); }
+.north-dock-st-heat-legend i.lv-2 { background: color-mix(in srgb, var(--b3-theme-primary) 44%, transparent); }
+.north-dock-st-heat-legend i.lv-3 { background: color-mix(in srgb, var(--b3-theme-primary) 68%, transparent); }
+.north-dock-st-heat-legend i.lv-4 { background: var(--b3-theme-primary); }
 /* Dock 悬浮添加按钮（比主视图小一圈） */
 .north-lifelog-dock-fab {
     position: absolute;
@@ -2690,16 +3064,62 @@
 /* 当日小结：左日期，右「N 条 · 跨度 X时Y分」 */
 .north-lifelog-lv-head {
   display: flex;
-  align-items: baseline;
+  /* 标题行里多了一枚箭头和一块可点区域，改成居中更稳；
+     日期与右侧小结仍然按基线看齐，靠下面两处 align-self 保持原观感 */
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+  /* 整行是折叠开关：点哪儿都能开合，不用去瞄那一枚小箭头 */
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  margin-right: -4px;
+  user-select: none;
+}
+.north-lifelog-lv-head:hover {
+  background: color-mix(in srgb, var(--b3-list-hover) 55%, transparent);
+}
+.north-lifelog-lv-headright {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+/* 折叠箭头：展开时朝下，收起时朝右 */
+.north-lifelog-lv-chev {
+  flex-shrink: 0;
+  color: var(--b3-theme-on-surface-light);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+.north-lifelog-lv-day.is-expanded .north-lifelog-lv-chev {
+  transform: rotate(0deg);
+}
+/* 折叠态只留标题行，正文整块不参与布局（不用 max-height 过渡，
+   几十条记录算高度没必要，开合瞬间完成更利落） */
+.north-lifelog-lv-day.is-collapsed .north-lifelog-lv-daybody {
+  display: none;
+}
+.north-lifelog-lv-day.is-collapsed .north-lifelog-lv-head {
+  margin-bottom: 0;
+}
+.north-lifelog-lv-day.is-collapsed {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+/* 最后一天本来就不留尾距，折叠时也别补回来 */
+.north-lifelog-lv-day.is-collapsed:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
 }
 .north-lifelog-lv-date {
   font-size: 13px;
   font-weight: 600;
   color: var(--b3-theme-on-background);
   font-variant-numeric: tabular-nums;
+  align-self: baseline;
 }
 .north-lifelog-lv-week {
   margin-left: 4px;
@@ -2876,37 +3296,53 @@
 /* —— 卡头 —— */
 .north-dock-rv-head {
     display: flex;
-    align-items: baseline;
+    /* 用 center 而不是 baseline：右侧「共 N 条 + 换一批」在窄栏会换行，
+       baseline 对齐会让换行后的第一行整体往上顶，卡头容易被裁。 */
+    align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
+    row-gap: 4px;
 }
 .north-dock-rv-title {
     /* 字号对齐「记录」页：回顾是同一批记录换个入口看，不该比记录小一档 */
     font-size: 14px;
     font-weight: 600;
     color: var(--b3-theme-on-background);
+    flex: 0 0 auto;
 }
 .north-dock-rv-sub {
     font-size: 12px;
     color: var(--b3-theme-on-surface-light);
     font-variant-numeric: tabular-nums;
+    flex: 0 0 auto;
     white-space: nowrap;
 }
 .north-dock-rv-headright {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
     gap: 8px;
     min-width: 0;
+    max-width: 100%;
 }
 .north-dock-rv-next-top {
     padding: 3px 8px;
     font-size: 11.5px;
+    white-space: nowrap;
 }
 .north-dock-rv-period {
-    margin-top: 2px;
+    margin-top: 6px;
     font-size: 12px;
     color: var(--b3-theme-on-surface-light);
     font-variant-numeric: tabular-nums;
+}
+/* 周期文字与下面那张类型环形卡之间留一口气：
+   侧栏里两行贴在一起时，「今天 · 12月5日」会像卡头的一部分。 */
+.north-dock-rv-period + .north-rv-mix {
+    margin-top: 18px;
 }
 
 /* —— 这一批旧记录 —— */
@@ -7779,6 +8215,350 @@ textarea.north-caltab-edit-input {
   border-color: var(--b3-theme-primary);
   color: var(--b3-theme-on-primary, #fff);
 }
+
+/* ============================================================
+   图谱视图（按类型展开的思维导图）
+   ------------------------------------------------------------
+   版式是「横向分层」：左边固定中心节点（当前月），右边一列分组、
+   分组里再一列类型、类型展开后挂记录。层级靠缩进 + 连线表达，
+   不用 SVG —— 标签页宽度随时会变，CSS 布局天然自适应，
+   窄窗口下横向滚动即可，不会像绝对定位那样把节点叠在一起。
+
+   连线全部由伪元素从左侧伸过来：
+     · .north-caltab-map-branches::before  竖向主干（贯穿全部分组）
+     · .north-caltab-map-group::before     主干 → 分组节点
+     · .north-caltab-map-types           分组下的竖向支线
+     · .north-caltab-map-type::before     支线 → 类型节点
+   颜色一律取所属分组的 --tt-g / 类型的 --tt-c，配 color-mix 调淡，
+   深浅主题下都不会出现一条死黑 / 死白的线。
+   ============================================================ */
+.north-caltab-map {
+  padding: 4px 2px 26px;
+  min-width: 0;
+}
+.north-caltab-map-hint {
+  margin: 2px 2px 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-canvas {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scrollbar-width: thin;
+}
+
+/* —— 左列：中心节点 ——
+   横向滚动时钉在左边，翻看右侧长枝也不会丢掉「这是哪个月」。
+   右侧留一段空白，正好给主干线让位。 */
+.north-caltab-map-rootcol {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 34px 2px 2px;
+  background: linear-gradient(
+    to right,
+    var(--b3-theme-background) 0,
+    var(--b3-theme-background) calc(100% - 22px),
+    transparent 100%
+  );
+}
+.north-caltab-map-root {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 132px;
+  padding: 14px 18px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 7%, var(--b3-theme-background));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.north-caltab-map-rootyear {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-rootmonth {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-rootmeta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-legend {
+  padding-left: 4px;
+  font-size: 11px;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 右侧枝干 —— */
+.north-caltab-map-branches {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-left: 24px;
+}
+/* 竖向主干：从第一组上方一点到最后一组下方一点 */
+.north-caltab-map-branches::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 1px;
+  background: color-mix(in srgb, var(--b3-border-color) 85%, transparent);
+}
+.north-caltab-map-group {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  /* 节点必须按内容收缩：分组是块级容器，不写 align-items 的话
+     groupnode 会被拉伸成整行宽，看上去像一条横贯的色带，
+     而不是一个从主干上分出来的节点。 */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* 主干 → 分组节点的那一小横线 */
+.north-caltab-map-group::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: 16px;
+  width: 24px;
+  /* --tt-w 由 JS 写成带 px 的串（按条数算的 1~4px）；
+     兜底值也必须是带单位的串，否则整条 height 声明会被浏览器丢掉。 */
+  height: var(--tt-w, 1.5px);
+  max-height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 62%, transparent);
+}
+.north-caltab-map-groupnode {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 5px 11px 5px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 34%, transparent);
+  background: color-mix(in srgb, var(--tt-g, var(--b3-theme-surface)) 9%, var(--b3-theme-background));
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-groupnode::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--tt-g, var(--b3-theme-primary));
+}
+.north-caltab-map-groupname {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.north-caltab-map-groupcount {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* 分组下的类型列：一条竖支线，类型节点从它右侧长出来 */
+.north-caltab-map-types {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0 11px;
+  padding-left: 20px;
+  max-width: 100%;
+}
+.north-caltab-map-types::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 13px;
+  width: 1px;
+  background: color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 30%, transparent);
+}
+.north-caltab-map-type {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.north-caltab-map-type::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 15px;
+  width: 20px;
+  height: 1px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 45%, transparent);
+}
+
+/* 类型节点：一颗小胶囊，条数做成尾部的浅色计数 */
+.north-caltab-map-typenode {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 5px 9px 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 22%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 6%, var(--b3-theme-background));
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.north-caltab-map-typenode:hover {
+  border-color: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 42%, transparent);
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 11%, var(--b3-theme-background));
+}
+.north-caltab-map-type.open > .north-caltab-map-typenode {
+  border-color: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 48%, transparent);
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 14%, var(--b3-theme-background));
+}
+.north-caltab-map-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tt-c, var(--b3-theme-primary));
+}
+.north-caltab-map-typename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.north-caltab-map-count {
+  flex: 0 0 auto;
+  min-width: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 15%, transparent);
+  color: color-mix(in srgb, var(--tt-c, var(--b3-theme-on-background)) 78%, var(--b3-theme-on-background));
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 展开后的记录：左侧一条虚线，表示「这些都属于上面那个类型」 */
+.north-caltab-map-records {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 5px 0 2px 10px;
+  padding-left: 13px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-left: 1px dashed color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 30%, transparent);
+}
+.north-caltab-map-record {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  max-width: 520px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-background);
+  cursor: pointer;
+}
+.north-caltab-map-record:hover {
+  background: var(--b3-list-hover);
+}
+.north-caltab-map-recordtime {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-recordtext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.north-caltab-map-record.is-done .north-caltab-map-recordtext {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.north-caltab-map-record .north-caltab-donebadge {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+/* 空态：与习惯 / 指标那几处同一套居中措辞 */
+.north-caltab-map-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  padding: 28px 16px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  text-align: center;
+}
+.north-caltab-map-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-empty-desc {
+  max-width: 460px;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* 窄窗口：中心节点不再吸左（本来就没多少横向空间），枝干收紧内边距 */
+@media (max-width: 720px) {
+  .north-caltab-map-rootcol {
+    position: static;
+    padding-right: 18px;
+  }
+  .north-caltab-map-branches {
+    padding-left: 18px;
+  }
+  .north-caltab-map-group::before {
+    left: -18px;
+    width: 18px;
+  }
+}
+
 .north-caltab-board-grid {
   /* 热力图一行 53 周、打卡一行 30 天，都需要横向空间 —— 整行铺开
      （与参考图 1 的「主页 / 热力图 / 打卡」自上而下同一种排法）。 */
