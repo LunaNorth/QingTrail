@@ -13,6 +13,10 @@
   const NAME = "轻迹";
   const DATA_KEY = "settings";
   const DOCK_TYPE = "TimeTrailDock";
+  /* 配置里的默认值版本号：改了一批「默认应该是什么」时 +1，
+     onload 就会把老配置整体迁到新默认值一次（迁完写回这个号，不再重复迁）。
+     这样「默认开」对老用户也生效，而迁移之后用户自己的选择不会再被覆盖。 */
+  const DEFAULTS_VERSION = 3;
   /* 侧栏 Dock 的标题。它同时出现在两个地方：侧栏面板的标题、设置 → 快捷键里的条目名。
      坑：思源会把这份标题存进工作空间的本地存储（data/storage/local.json 的
      local-plugin-docks），之后**一直拿存档覆盖插件里的值** —— 所以光改这个常量，
@@ -539,8 +543,10 @@
       : DEFAULT_MARK_LINE_WIDTH;
   };
 
-  /* 记录行底色：默认关闭（0），可选 1% 到 10%，其中 3% 为推荐档 */
-  const DEFAULT_MARK_BG_OPACITY = 0;
+  /* 记录行底色：默认 3%（推荐档），可选「关闭」到 10%。
+     3% 这一档很淡 —— 刚好能把记录行从正文里托出来一点，
+     又不会在通篇记满的笔记里糊成一片色块。 */
+  const DEFAULT_MARK_BG_OPACITY = 3;
   const MARK_BG_OPACITY_RANGE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const RECOMMENDED_MARK_BG_OPACITY = 3;
   const MARK_BG_OPTIONS = [
@@ -551,10 +557,14 @@
     })),
   ];
 
-  /* 规范化底色不透明度：0 表示关闭，只接受 1 到 10 的整数，其余回退默认 */
+  /* 规范化底色不透明度：0 表示关闭，接受 0 到 10 的整数，其余回退默认 */
   const normBgOpacity = (value) => {
+    if (value === null || value === undefined || value === "") {
+      return DEFAULT_MARK_BG_OPACITY;
+    }
     const n = Math.round(Number(value));
-    return MARK_BG_OPACITY_RANGE.indexOf(n) >= 0 ? n : DEFAULT_MARK_BG_OPACITY;
+    if (!Number.isFinite(n) || n < 0 || n > 10) return DEFAULT_MARK_BG_OPACITY;
+    return n === 0 || MARK_BG_OPACITY_RANGE.indexOf(n) >= 0 ? n : DEFAULT_MARK_BG_OPACITY;
   };
 
   /* 记录范围：决定哪些文档里的「时间 类型：内容」会被识别并打标。
@@ -706,7 +716,9 @@
     { value: "month", label: "每月" },
     { value: "custom", label: "自定义" },
   ];
-  const DEFAULT_REVIEW_CADENCE = "day";
+  /* 默认改成「每周」：每天一换看着勤快，实际上多半来不及看就被下一批顶掉了；
+     每周一批才是能真正看完的节奏（三日 / 每月可随时在弹窗里改）。 */
+  const DEFAULT_REVIEW_CADENCE = "week";
   const normReviewCadence = (value) =>
     REVIEW_CADENCE_OPTIONS.some((o) => o.value === value)
       ? value
@@ -717,10 +729,11 @@
     if (!Number.isFinite(n)) return DEFAULT_REVIEW_CADENCE_DAYS;
     return Math.min(365, Math.max(1, n));
   };
-  /* 推荐组合：不写死成默认值 —— 默认值要照顾"第一次打开就能用"，
-     推荐值则是给大多数人的一个平衡点（3 条 / 每周 / 全部）。
-     用户点「使用推荐」才套用，不会覆盖已经调过的配置。 */
-  const REVIEW_RECOMMENDED = { count: 3, cadence: "week", scope: "all" };
+  /* 预设档位折算成天数：弹窗里的自定义数字框要跟着预设联动 ——
+     点「每周」，框里就是 7；改成 14，就是「每 14 天」，
+     不用用户自己在"每周"和"自定义"之间来回猜这两个词指的是不是一回事。 */
+  const REVIEW_CADENCE_DAYS = { day: 1, "3d": 3, week: 7, month: 30 };
+  const REVIEW_SCOPE_DAYS = { "1y": 365, "3y": 1095 };
   /* 「月-日」→ 一年中的第几天（按平年算，只用来比"同期"，
      闰年多出来的 2 月 29 日落到 3 月 1 日那天，不影响判断）。 */
   const MD_DAYS = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -1399,6 +1412,39 @@
     async onload() {
       this.data = await this.loadData(DATA_KEY).catch(() => ({}));
       if (!this.data || typeof this.data !== "object") this.data = {};
+      /* 默认值版本：3
+         第 2 版把一批开关的默认值统一挪到「推荐档」：
+           记录底色        0%（关闭） → 3%
+           Dock 侧边栏显示 关 → 开
+           内容颜色        关 → 开
+           展示类型        关 → 开
+           时间图标        关 → 开
+           回顾默认展开全文 关 → 开
+         第 3 版把回顾周期从「每天」改成「每周」（原来的推荐值）。
+         这几项老配置里存的就是旧的默认值（关），事后看不出「用户主动关过」
+         和「从没碰过」，所以用版本号整体迁移一次；迁移之后用户再动就只影响
+         自己，不会被下一次升级覆盖回去。 */
+      if (typeof this.data.defaultsVersion !== "number") {
+        this.data.defaultsVersion = 1;
+      }
+      if (this.data.defaultsVersion < DEFAULTS_VERSION) {
+        if (this.data.defaultsVersion < 2) {
+          this.data.markBgOpacity = DEFAULT_MARK_BG_OPACITY;
+          this.data.dockVisible = true;
+          this.data.calTextColor = true;
+          this.data.calShowType = true;
+          this.data.calShowIcon = true;
+          this.data.reviewExpandDefault = true;
+        }
+        if (this.data.defaultsVersion < 3) {
+          this.data.reviewCadence = DEFAULT_REVIEW_CADENCE;
+        }
+        this.data.defaultsVersion = DEFAULTS_VERSION;
+        /* 落盘放到 onload 末尾统一做：这里的 this.data 还有几处没归一化完
+           （类型表、指标表），提前写会把中间态存进磁盘。 */
+        this._defaultsMigrated = true;
+        console.warn(`${NAME}：已把一批开关的默认值升级到推荐档`);
+      }
       /* 用户自定义类型分组：只在确实读不到类型表（首次使用）时，用内置默认分组兜底。
          这里刻意不写盘 —— 启动阶段若读到的数据异常为空，写盘会把磁盘上的用户配置
          直接覆盖掉；宁可只在内存里兜底，等用户真正编辑时再落盘。 */
@@ -1466,9 +1512,9 @@
       this.data.tlHourH = this._tlBaseHFrom(this.data.tlHourH);
       /* 下划线线宽：默认 0.75px，只接受候选档位 */
       this.data.markLineWidth = normLineWidth(this.data.markLineWidth);
-      /* 记录行底色：默认关闭，可选 1% 到 10% */
+      /* 记录行底色：默认 3%（推荐档），可选「关闭」到 10% */
       this.data.markBgOpacity = normBgOpacity(this.data.markBgOpacity);
-      /* 回顾：默认开、每天一批、3 条、池子取全部历史。
+      /* 回顾：默认开、每周一批、3 条、池子取全部历史。
          默认开是有意的 —— 默认值越"能用"，越少人要去设置里翻；
          不想要的人到设置里关掉即可，那一页会留一张说明卡指回设置。 */
       if (typeof this.data.reviewOn !== "boolean") this.data.reviewOn = true;
@@ -1477,10 +1523,28 @@
       this.data.reviewCadence = normReviewCadence(this.data.reviewCadence);
       this.data.reviewCadenceDays = normReviewCadenceDays(this.data.reviewCadenceDays);
       this.data.reviewScopeDays = normReviewScopeDays(this.data.reviewScopeDays);
-      /* 回顾正文默认折叠成三行（老配置没有这个字段，按折叠处理） */
-      this.data.reviewExpandDefault = this.data.reviewExpandDefault === true;
-      /* Dock 侧边栏显示：默认关闭，用户自行决定是否在思源侧栏显示 LifeLog 面板 */
-      this.data.dockVisible = this.data.dockVisible === true;
+      /* 回顾正文默认展开全文：默认开（老配置没这个字段就按开处理） */
+      if (typeof this.data.reviewExpandDefault !== "boolean") {
+        this.data.reviewExpandDefault = true;
+      }
+      /* Dock 侧边栏显示：默认开（老配置没这个字段就按开处理） */
+      if (typeof this.data.dockVisible !== "boolean") {
+        this.data.dockVisible = true;
+      }
+      /* 时间轴视图的三个显示开关：默认全开（老配置没这三项就按开处理） */
+      if (typeof this.data.calTextColor !== "boolean") this.data.calTextColor = true;
+      if (typeof this.data.calShowType !== "boolean") this.data.calShowType = true;
+      if (typeof this.data.calShowIcon !== "boolean") this.data.calShowIcon = true;
+      /* 统计页两张卡的折叠状态：
+         两张都默认折叠 —— 侧栏本来就窄，统计页一打开先给人看主卡
+         （这段时间记了多久），下面两张想看哪张点哪张；
+         折叠时标题行右侧仍报一句结论，信息没丢。
+         老配置里没有这两个字段，就按上面的默认来。 */
+      if (typeof this.data.lifelogStatsShareOpen !== "boolean")
+        this.data.lifelogStatsShareOpen = false;
+      if (typeof this.data.lifelogStatsTreeOpen !== "boolean") {
+        this.data.lifelogStatsTreeOpen = false;
+      }
       /* 生成「块属性 到 --tt-c」的样式映射 */
       this._ensureMarkStyle();
       /* 生成间隔角标样式（把记录间隔贴到正文右侧；纯 CSS，零逐块开销） */
@@ -1592,12 +1656,21 @@
         console.warn(`${NAME}：顶栏按钮注册失败`, e);
       }
 
-      /* Dock 侧边栏显示：默认关闭。
-         用户没开开关时，启动时把侧栏的 LifeLog 入口（dock 栏按钮 + 面板）藏起来，
-         避免每次重载都多出一个未必用得到的侧栏图标。
+      /* Dock 侧边栏显示：默认开启。
+         用户把开关关掉时，启动时把侧栏的 LifeLog 入口（dock 栏按钮 + 面板）藏起来，
+         免得每次重载都多出一个未必用得到的侧栏图标。
          注：addDock 返回的是描述对象（{id,config,model}），没有 show/hide 方法，
          所以这里走 DOM 控制，而不是 this.dock.hide()。 */
       this._applyDockVisibility();
+
+      /* 默认值迁移的落盘：放在 onload 最后一步，此时 data 已经全部归一化完，
+         写进去的就是干净的最终状态，下次启动不必再迁一次。 */
+      if (this._defaultsMigrated) {
+        this._defaultsMigrated = false;
+        this.saveData(DATA_KEY, this.data).catch((e) =>
+          console.warn(`${NAME}：默认值迁移落盘失败`, e)
+        );
+      }
     }
 
     onunload() {
@@ -1928,7 +2001,7 @@
       controlCard.appendChild(
         this._buildRow({
           title: "记录底色",
-          desc: "记录行底色的深浅，默认关闭。",
+          desc: "记录行底色的深浅，默认 3%（推荐档）。",
           controlType: "select",
           options: MARK_BG_OPTIONS,
           value: String(this._bgOpacity()),
@@ -2055,7 +2128,7 @@
       controlCard.appendChild(
         this._buildRow({
           title: "Dock 侧边栏显示",
-          desc: "是否在思源侧栏显示 LifeLog 面板，默认关闭。",
+          desc: "是否在思源侧栏显示 LifeLog 面板，默认开启。",
           controlType: "toggle",
           value: !!this.data.dockVisible,
           onChange: (v) => {
@@ -2067,7 +2140,7 @@
         })
       );
 
-      /* —— 控制设置：时间轴视图的三个显示开关（都默认关闭） ——
+      /* —— 控制设置：时间轴视图的三个显示开关（都默认开启） ——
          只管周 / 三日 / 日这三个共用结构的视图；月视图条目与当天详情列表不动
          （那边一行里塞不下类型、也没地方放图标）。
          三个都走 _refreshCalendarTabs() 重绘：内容颜色靠容器类切换，
@@ -2075,7 +2148,7 @@
       controlCard.appendChild(
         this._buildRow({
           title: "内容颜色",
-          desc: "时间轴视图里记录的文字按类型色着色；关闭时用主题的正文色与三级文字色。默认关闭。",
+          desc: "时间轴视图里记录的文字按类型色着色；关闭时用主题的正文色与三级文字色。默认开启。",
           controlType: "toggle",
           value: !!this.data.calTextColor,
           onChange: (v) => {
@@ -2090,7 +2163,7 @@
         this._buildRow({
           title: "展示类型",
           desc:
-            "时间轴视图（周 / 三日 / 日）的标题写成「类型 | 内容」；关闭时只显示内容。默认关闭。",
+            "时间轴视图（周 / 三日 / 日）的标题写成「类型 | 内容」；关闭时只显示内容。默认开启。",
           controlType: "toggle",
           value: !!this.data.calShowType,
           onChange: (v) => {
@@ -2104,7 +2177,7 @@
       controlCard.appendChild(
         this._buildRow({
           title: "时间图标",
-          desc: "时间前面显示一枚表针图标（思源内置）。默认关闭。",
+          desc: "时间前面显示一枚表针图标（思源内置）。默认开启。",
           controlType: "toggle",
           value: !!this.data.calShowIcon,
           onChange: (v) => {
@@ -2190,7 +2263,8 @@
          再下面三行各管一项挑选规则。
          每行右侧显示当前值，点它才打开**这一项**的弹窗 ——
          三项塞进同一个弹窗时，只想改条数也得先看完周期和范围，反而不清楚。
-         弹窗顶部放该项的推荐值，下面再给预设与自定义。
+         弹窗里分「常用」（预设芯片）与「自定义」（数字步进器）两块，
+         自定义区常驻，想填个 12 条不用先点开什么。
          改动只重绘已打开的日历标签页与侧栏回顾页，不重查数据库 —— 回顾读的是
          同一份缓存，池子变窄只是换个筛法。 */
       if (reviewCard) {
@@ -5471,32 +5545,110 @@
     /* 回顾规则的单项设置弹窗。
        设置页三行各管一项，点哪一行只开哪一项 —— 把三项塞进同一个弹窗时，
        只想改条数也得先看完周期和范围，反而找不到重点。
-       每层都把**这一项的推荐值**放在最上面：多数人点一下就走；
-       下面才是预设与自定义。改动即时生效、不用再点保存。
+       弹窗只有两块：**常用**（预设芯片）与**自定义**（数字步进器）。
+       以前顶上还挂一张"推荐"卡，多数人点一下就走 —— 现在推荐值就是默认值，
+       那张卡没有存在意义了，去掉；自定义区反过来常驻，
+       以前要先点「自定义」芯片才露出输入框，想填 12 条得点两下，
+       现在数字框一直在那儿，芯片只管"常用值"。
+       改动即时生效、不用再点保存。
        弹窗复用 .tt-modal 骨架（拖拽 / ESC / 点遮罩关闭）。 */
     _openReviewSettingsModal(kind) {
       const KINDS = {
         count: {
           title: "每次条数",
-          recLabel: "3 条",
-          recDesc: "一次三条刚好扫完，不至于一屏塞满，也不会看完就忘。",
           summary: () => `${this._reviewCount()} 条`,
-          recommended: () => this._reviewCount() === REVIEW_RECOMMENDED.count,
+          presets: REVIEW_COUNT_OPTIONS,
+          min: REVIEW_COUNT_MIN,
+          max: REVIEW_COUNT_MAX,
+          step: 1,
+          unit: "条",
+          hint: () => `每次挑 ${REVIEW_COUNT_MIN} ~ ${REVIEW_COUNT_MAX} 条`,
+          /* 数字框里显示什么：条数本身就是那个数 */
+          number: () => this._reviewCount(),
+          numberFor: (v) => Number(v),
+          /* 当前状态是不是这个预设（自定义值恰好等于预设时也算） */
+          isPreset: (v) => String(this._reviewCount()) === v,
+          pick: (v) => {
+            this.data.reviewCount = normReviewCount(v);
+          },
+          apply: (n) => {
+            this.data.reviewCount = normReviewCount(n);
+          },
         },
         cadence: {
           title: "回顾周期",
-          recLabel: "每周",
-          recDesc: "每周换一批不打扰；这一周固定看同一批，想提前换就点「换一批」。",
           summary: () => this._reviewCadenceLabel(),
-          recommended: () =>
-            this._reviewCadence() === REVIEW_RECOMMENDED.cadence,
+          presets: REVIEW_CADENCE_OPTIONS.filter((o) => o.value !== "custom"),
+          min: 1,
+          max: 365,
+          step: 1,
+          unit: "天",
+          hint: () => "每 1 ~ 365 天换一批",
+          /* 预设档位折算成天数：点「每周」，框里就是 7；
+             用户改成 14，就落到「每 14 天」这个自定义档。 */
+          number: () => {
+            const c = this._reviewCadence();
+            return c === "custom"
+              ? this._reviewCadenceDays()
+              : REVIEW_CADENCE_DAYS[c] || REVIEW_CADENCE_DAYS.week;
+          },
+          numberFor: (v) => REVIEW_CADENCE_DAYS[v] || this._reviewCadenceDays(),
+          isPreset: (v) => this._reviewCadence() === v,
+          pick: (v) => {
+            this.data.reviewCadence = normReviewCadence(v);
+          },
+          apply: (n) => {
+            const days = normReviewCadenceDays(n);
+            /* 手填的天数正好等于某个预设档，就落到那个档上：
+               填 7 应该是「每周」而不是「每 7 天」—— 两者周期一样，
+               但前者跟工作台显示的批次口径完全一致。 */
+            const hit = Object.keys(REVIEW_CADENCE_DAYS).find(
+              (k) => REVIEW_CADENCE_DAYS[k] === days
+            );
+            if (hit) {
+              this.data.reviewCadence = hit;
+            } else {
+              this.data.reviewCadence = "custom";
+              this.data.reviewCadenceDays = days;
+            }
+          },
         },
         scope: {
           title: "回顾范围",
-          recLabel: "全部历史",
-          recDesc: "池子取全部，才不会漏掉更早的记录；范围窄了，很多旧账根本抽不到。",
           summary: () => this._reviewScopeLabel(),
-          recommended: () => this._reviewScope() === REVIEW_RECOMMENDED.scope,
+          presets: REVIEW_SCOPE_OPTIONS.filter((o) => o.value !== "custom"),
+          min: 1,
+          max: 36500,
+          step: 30,
+          unit: "天",
+          hint: () =>
+            this._reviewScope() === "all"
+              ? "「全部」= 不限天数；改成数字就只看近 N 天"
+              : "近 1 ~ 36500 天",
+          number: () => {
+            const s = this._reviewScope();
+            return s === "custom"
+              ? this._reviewScopeDays()
+              : REVIEW_SCOPE_DAYS[s] || this._reviewScopeDays();
+          },
+          numberFor: (v) => REVIEW_SCOPE_DAYS[v] || this._reviewScopeDays(),
+          isPreset: (v) => this._reviewScope() === v,
+          pick: (v) => {
+            this.data.reviewScope = normReviewScope(v);
+          },
+          apply: (n) => {
+            const days = normReviewScopeDays(n);
+            /* 同理：填 365 落到「近一年」，填 1095 落到「近三年」 */
+            const hit = Object.keys(REVIEW_SCOPE_DAYS).find(
+              (k) => REVIEW_SCOPE_DAYS[k] === days
+            );
+            if (hit) {
+              this.data.reviewScope = hit;
+            } else {
+              this.data.reviewScope = "custom";
+              this.data.reviewScopeDays = days;
+            }
+          },
         },
       };
       const cfg = KINDS[kind] || KINDS.count;
@@ -5519,108 +5671,84 @@
             <span class="tt-modal__header-title">${escapeHtml(cfg.title)}</span>
             <button class="tt-modal__close" type="button" aria-label="关闭">×</button>
           </div>
-          <div class="tt-modal__body"></div>
+          <div class="tt-modal__body">
+            <div class="north-rvs-current">当前 <b class="north-rvs-current-val"></b></div>
+            <div class="north-rvs-sec">
+              <div class="north-rvs-sec-title">常用</div>
+              <div class="north-rvs-chips"></div>
+            </div>
+            <div class="north-rvs-sec">
+              <div class="north-rvs-sec-title">自定义</div>
+              <div class="north-rvs-custom">
+                <button class="north-rvs-step" type="button" data-rvs-step="-1" aria-label="减少">−</button>
+                <input class="north-rvs-input" type="number" inputmode="numeric" />
+                <button class="north-rvs-step" type="button" data-rvs-step="1" aria-label="增加">+</button>
+                <span class="north-rvs-unit"></span>
+                <button class="north-rvs-apply" type="button">确定</button>
+              </div>
+              <div class="north-rvs-hint"></div>
+            </div>
+          </div>
         </div>
       `;
-      const body = modal.querySelector(".tt-modal__body");
       const panel = modal.querySelector(".tt-modal__panel");
       const header = modal.querySelector(".tt-modal__header");
 
-      /* 推荐卡：只推荐当前这一项，点一下套用 */
-      const rec = document.createElement("div");
-      rec.className = "north-rvs-rec";
-      rec.innerHTML = `
-        <div class="north-rvs-rec-main">
-            <span class="north-rvs-rec-badge">推荐</span>
-            <span class="north-rvs-rec-title">${escapeHtml(cfg.recLabel)}</span>
-            <span class="north-rvs-rec-desc">${escapeHtml(cfg.recDesc)}</span>
-        </div>
-        <button class="north-rvs-rec-btn" type="button">使用推荐</button>
-      `;
-      body.appendChild(rec);
+      const currentEl = modal.querySelector(".north-rvs-current-val");
+      const chipsEl = modal.querySelector(".north-rvs-chips");
+      const input = modal.querySelector(".north-rvs-input");
+      const hintEl = modal.querySelector(".north-rvs-hint");
+      modal.querySelector(".north-rvs-unit").textContent = cfg.unit;
+      input.min = String(cfg.min);
+      input.max = String(cfg.max);
+      input.step = "1";
 
-      /* 实时摘要：改任何一项都立刻反映，用户不用自己拼三个值 */
-      const summary = document.createElement("div");
-      summary.className = "north-rvs-summary";
-      body.appendChild(summary);
+      /* 预设芯片：常用值点一下就切过去，数字框跟着显示对应的天数 */
+      chipsEl.innerHTML = cfg.presets
+        .map(
+          (o) =>
+            `<button class="north-rvs-chip" type="button" data-rvs-value="${escapeHtml(
+              o.value
+            )}">${escapeHtml(o.label)}</button>`
+        )
+        .join("");
 
-      const fields = document.createElement("div");
-      fields.className = "north-rvs-fields";
-      body.appendChild(fields);
-
-      /* 「自定义」是不是用户主动点开的。点开后就保持输入框可见，
-         直到重新选一个预设值 —— 否则 sync() 会因为"当前值仍是预设"又把它藏回去。 */
-      let customOpen = false;
+      /* 刷新弹窗里的显示：当前值 + 芯片选中态 + 提示。
+         只改显示，不动输入框 —— 用户正在打字时别把他的光标冲掉。 */
       const sync = () => {
-        const isRec = cfg.recommended();
-        summary.innerHTML = `当前：<b>${escapeHtml(cfg.summary())}</b>${
-          isRec
-            ? '<span class="north-rvs-summary-tag">推荐值</span>'
-            : ""
-        }`;
-        rec.classList.toggle("is-active", isRec);
-        let current = "";
-        if (kind === "count") {
-          const count = this._reviewCount();
-          const preset = REVIEW_COUNT_OPTIONS.some(
-            (o) => Number(o.value) === count
-          );
-          current = customOpen ? "custom" : preset ? String(count) : "custom";
-        } else if (kind === "cadence") {
-          current = this._reviewCadence();
-        } else {
-          current = this._reviewScope();
-        }
-        fields.querySelectorAll("[data-rvs-kind]").forEach((el) => {
-          el.classList.toggle("is-active", el.dataset.rvsValue === current);
+        currentEl.textContent = cfg.summary();
+        hintEl.textContent = cfg.hint();
+        chipsEl.querySelectorAll("[data-rvs-value]").forEach((el) => {
+          el.classList.toggle("is-active", cfg.isPreset(el.dataset.rvsValue));
         });
-        /* 自定义输入框只在对应档位被选中时露出，平时不占版面 */
-        const customBox = fields.querySelector("[data-rvs-custom]");
-        if (customBox) customBox.hidden = current !== "custom";
       };
 
-      /* 预设芯片：条数额外补一颗「自定义」；周期 / 范围本身已带 */
-      const options =
-        kind === "count"
-          ? REVIEW_COUNT_OPTIONS.concat([{ value: "custom", label: "自定义" }])
-          : kind === "cadence"
-            ? REVIEW_CADENCE_OPTIONS
-            : REVIEW_SCOPE_OPTIONS;
-      const inputAttr =
-        kind === "count"
-          ? `min="${REVIEW_COUNT_MIN}" max="${REVIEW_COUNT_MAX}" step="1"`
-          : kind === "cadence"
-            ? 'min="1" max="365" step="1"'
-            : 'min="1" max="36500" step="1"';
-      const beforeText =
-        kind === "count" ? "每次" : kind === "cadence" ? "每" : "近";
-      const afterText =
-        kind === "count" ? "条" : kind === "cadence" ? "天换一批" : "天";
-      const row = document.createElement("div");
-      row.className = "north-rvs-row";
-      row.innerHTML = `
-        <div class="north-rvs-chips">
-            ${options
-              .map(
-                (o) =>
-                  `<button class="north-rvs-chip" type="button" data-rvs-kind="${kind}" data-rvs-value="${o.value}">${o.label}</button>`
-              )
-              .join("")}
-        </div>
-        <div class="north-rvs-custom" data-rvs-custom hidden>
-            <span>${beforeText}</span><input type="number" ${inputAttr} data-rvs-input /><span>${afterText}</span>
-        </div>
-      `;
-      fields.appendChild(row);
+      /* 已落盘的那个数字：用来判断"这次提交到底有没有变"。
+         不变就不重写盘、不重绘（改一次设置重排一次回顾页不值当）。 */
+      let saved = cfg.number();
+      input.value = String(saved);
 
-      const input = fields.querySelector("[data-rvs-input]");
-      input.value = String(
-        kind === "count"
-          ? this._reviewCount()
-          : kind === "cadence"
-            ? this._reviewCadenceDays()
-            : this._reviewScopeDays()
-      );
+      const commit = (n) => {
+        const raw = Number(n);
+        if (!Number.isFinite(raw)) {
+          input.value = String(saved);
+          return;
+        }
+        const next = Math.min(cfg.max, Math.max(cfg.min, Math.round(raw)));
+        if (next === saved) {
+          input.value = String(next);
+          sync();
+          return;
+        }
+        cfg.apply(next);
+        saved = cfg.number();
+        input.value = String(saved);
+        this._persist("保存回顾规则");
+        sync();
+        this._syncReviewSettingsRows();
+        this._refreshCalendarTabs();
+        this._refreshDockReview();
+      };
 
       const afterChange = () => {
         sync();
@@ -5629,79 +5757,42 @@
         this._refreshDockReview();
       };
 
-      /* 芯片点击：单选。条数的「自定义」只负责露出输入框，不立刻改值。 */
-      fields.addEventListener("click", (e) => {
+      /* 芯片点击：单选。点完立刻生效，数字框同步显示这一档对应的数字。 */
+      chipsEl.addEventListener("click", (e) => {
         const chip = e.target.closest("[data-rvs-value]");
         if (!chip) return;
         const value = chip.dataset.rvsValue;
-        if (value === "custom") {
-          customOpen = true;
-          /* 周期 / 范围没有单独的「自定义值」字段，切档就是切到 custom；
-             条数仍保留原值，等用户在输入框里填完再改。 */
-          if (kind === "cadence") this.data.reviewCadence = "custom";
-          else if (kind === "scope") this.data.reviewScope = "custom";
-          this._persist("保存回顾规则");
-          afterChange();
-          input.focus();
-          input.select();
-          return;
-        }
-        customOpen = false;
-        if (kind === "count") {
-          this.data.reviewCount = normReviewCount(value);
-          input.value = String(this.data.reviewCount);
-        } else if (kind === "cadence") {
-          this.data.reviewCadence = normReviewCadence(value);
-        } else {
-          this.data.reviewScope = normReviewScope(value);
-        }
+        cfg.pick(value);
+        saved = cfg.number();
+        input.value = String(cfg.numberFor(value));
         this._persist("保存回顾规则");
         afterChange();
       });
 
-      /* 数字框：失焦 / 回车时夹到合法范围，并把这一项切到「自定义」 */
-      const commit = () => {
-        /* 提交后让选中态按最终值重新判断：手填成 3 条时该回到「3 条」，
-           而不是继续停在「自定义」上。 */
-        customOpen = false;
-        if (kind === "count") {
-          this.data.reviewCount = normReviewCount(input.value);
-          input.value = String(this.data.reviewCount);
-        } else if (kind === "cadence") {
-          this.data.reviewCadence = "custom";
-          this.data.reviewCadenceDays = normReviewCadenceDays(input.value);
-          input.value = String(this.data.reviewCadenceDays);
-        } else {
-          this.data.reviewScope = "custom";
-          this.data.reviewScopeDays = normReviewScopeDays(input.value);
-          input.value = String(this.data.reviewScopeDays);
-        }
-        this._persist("保存回顾规则");
-        afterChange();
-      };
-      input.addEventListener("change", commit);
+      /* 步进按钮：− / ＋，点一下就加减一档并立刻生效。
+         范围项的步长是 30 天（一格一个月），条数与周期是 1。 */
+      modal.querySelectorAll("[data-rvs-step]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const delta = Number(btn.dataset.rvsStep) * cfg.step;
+          commit(Number(input.value) + delta);
+        });
+      });
+
+      /* 数字框：输入过程中只改框里的字，提交（确定 / 回车 / 失焦）才落盘。
+         不按一下确定就生效 —— 一路敲"12"的时候中间那几个数不该被存进去。 */
+      input.addEventListener("change", () => commit(input.value));
+      input.addEventListener("blur", () => commit(input.value));
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          commit();
+          commit(input.value);
+          input.blur();
         }
       });
 
-      /* 推荐：只覆盖当前这一项，落盘后同步输入框与设置页 */
-      rec.querySelector(".north-rvs-rec-btn").addEventListener("click", () => {
-        customOpen = false;
-        if (kind === "count") {
-          this.data.reviewCount = REVIEW_RECOMMENDED.count;
-          input.value = String(REVIEW_RECOMMENDED.count);
-        } else if (kind === "cadence") {
-          this.data.reviewCadence = REVIEW_RECOMMENDED.cadence;
-          input.value = String(this._reviewCadenceDays());
-        } else {
-          this.data.reviewScope = REVIEW_RECOMMENDED.scope;
-          input.value = String(this._reviewScopeDays());
-        }
-        this._persist("保存回顾规则");
-        afterChange();
+      /* 「确定」：给一个明明白白的落点，别逼用户猜"改完要不要点哪儿"。 */
+      modal.querySelector(".north-rvs-apply").addEventListener("click", () => {
+        commit(input.value);
       });
 
       sync();
@@ -6911,7 +7002,7 @@
       /* 应用紧凑模式 class */
       this._applyDockCompact();
       this._renderLifeLogDockContent(dock.element);
-      /* 应用「Dock 侧边栏显示」开关：插件注册时若默认关闭，立刻把入口藏掉 */
+      /* 应用「Dock 侧边栏显示」开关：插件注册时若用户关着，立刻把入口藏掉 */
       this._applyDockVisibility();
     }
 
@@ -7671,7 +7762,7 @@
       return this._calSource() === "docs" ? "篇文档" : "条记录";
     }
 
-    /* 时间轴视图的三个显示开关，一律默认关闭（不勾选 = 保持素色原样）：
+    /* 时间轴视图的三个显示开关，一律默认开启（关掉才回到素色原样）：
        - calTextColor：记录文字按类型色着色（关 = 标题用正文色、时间用三级文字色）
        - calShowType：标题写成「类型 | 内容」（关 = 只显示内容）
        - calShowIcon：时间前面挂一枚表针图标
@@ -17044,10 +17135,10 @@
        既挤又读不出结论。这一页改成轻迹自己的读法 —— **按分组看时间**：
          1. 主卡：这周期一共记了多久（不是条数 —— 轻迹记的是时间）；
             下面挂记录天数 / 条数 / 日均 / 已记录比例；
-         2. 「时间占比」：按用户自己的分组（固定 / 成长 / 工作 / 荒废 / 其他）
-            画一张环形图 —— 一个分组一块颜色，跟分组设置里的配色一一对应；
-            环形下面是分组占比清单（色点 + 组名 + 时长 + 百分比 + 进度条），
-            哪一块占了大头，一眼就看出来；
+          2. 「时间占比」：落到**具体类型**（睡觉 / 写代码 / 跑步…）——
+             环形图按类型着色，下面是类型占比清单
+             （色点 + 类型名 + 时长 + 百分比 + 进度条），
+             "时间主要被哪几件事吃掉"一眼就看出来；
          3. 「时间去哪了」：**可折叠**的分组 → 类型明细树，展开才铺开，
             不展开时只占一行，不抢上面那两条主结论；
          4. 「这一年 · 近 53 周」热力图：整年有没有断档一眼可见。
@@ -17194,6 +17285,26 @@
         }))
         .sort((a, b) => b.min - a.min || b.cnt - a.cnt);
 
+      /* —— 类型级汇总：「时间占比」这一卡的数据源 ——
+         这一层落到**具体类型**（睡觉 / 写代码 / 跑步…），不是上面那种大分组。
+         原因很实在：「时间去哪了」回答的是"我这几个生活领域各占多少"，
+         已经够了；而"到底哪件事吃掉了我的时间"这种问题，
+         只有落到具体类型上才问得出口 —— 分组一平均，最耗时间的那件事就被埋掉了。
+         顺序按时长降序：占比图讲的是"谁多谁少"，谁吃大头谁排前面。 */
+      const typeRows = [];
+      groups.forEach((g) => {
+        g.types.forEach((t) => {
+          typeRows.push({
+            name: t.name,
+            min: t.min,
+            cnt: t.cnt,
+            color: t.color || this._dockTypeColor(t.name) || "",
+            group: g.name,
+          });
+        });
+      });
+      typeRows.sort((a, b) => b.min - a.min || b.cnt - a.cnt);
+
       /* 组内按时长降序；每组只铺 3 个类型，其余合成一行 ——
          窄栏里铺满十几行谁都读不下去，「时间花在哪」只需要看清大头。 */
       const maxTypeMin = Math.max(
@@ -17262,8 +17373,25 @@
             .join("")
         : `<div class="north-dock-st-empty">这段时间还没有能算出时长的记录</div>`;
 
-      /* —— 环形图：按分组着色，一组一块 —— */
-      const donutRows = groupRows.filter((g) => g.min > 0);
+      /* —— 环形图：按**具体类型**着色，一类型一块 ——
+         类型比分组多得多（十几二十种），全画出来环图就成了饼渣，
+         谁占多少根本看不出来。所以环图只画占比最高的几种，
+         剩下的合成一段灰的「其他 N 项」；
+         下面的清单照样逐条列全 —— 环图负责一眼看个大概，清单才是明细。 */
+      const DONUT_MAX = 8;
+      const donutTypes = typeRows.filter((t) => t.min > 0);
+      const donutTop = donutTypes.slice(0, DONUT_MAX);
+      const donutRest = donutTypes.slice(DONUT_MAX);
+      const donutRows = donutTop.slice();
+      if (donutRest.length) {
+        donutRows.push({
+          name: `其他 ${donutRest.length} 项`,
+          min: donutRest.reduce((s, t) => s + t.min, 0),
+          /* 合成段压暗一档：浅灰系的类型（比如「睡眠」这种中性色）
+             跟它挨在一起时，"其他"那一段会跟真类型混成一片 */
+          color: "color-mix(in srgb, var(--b3-theme-on-surface-light) 45%, transparent)",
+        });
+      }
       const DONUT_S = 120;
       const DONUT_C = DONUT_S / 2;
       const DONUT_R = 44;
@@ -17285,37 +17413,66 @@
         .join("");
       const donutHtml = donutRows.length
         ? `<div class="north-dock-st-donut">
-              <svg viewBox="0 0 ${DONUT_S} ${DONUT_S}" role="img" aria-label="分组时长占比环形图">
+              <svg viewBox="0 0 ${DONUT_S} ${DONUT_S}" role="img" aria-label="类型时长占比环形图">
                 <g transform="rotate(-90 ${DONUT_C} ${DONUT_C})">${donutSegs}</g>
               </svg>
               <div class="north-dock-st-donut-center">
                 <b>${esc(fmtDurCn(totalMin))}</b>
-                <span>${donutRows.length} 个分组有时长</span>
+                <span>${donutTypes.length} 种类型</span>
               </div>
             </div>`
         : "";
 
-      /* —— 分组占比清单：色点 + 组名 + 时长 + 百分比 + 进度条 —— */
-      const legendHtml = groupRows.length
-        ? groupRows
-            .map((g) => {
-              const frac = totalMin > 0 ? (g.min / totalMin) * 100 : 0;
+      /* —— 类型占比清单：色点 + 类型名 + 时长 + 百分比 + 进度条 ——
+         每行都带一个进度条，条长 = 这个类型占总时长的比例，
+         十几行铺下来，"时间主要被哪几件事吃掉"一眼就出来了。 */
+      /* 类型特别多时（自己加了几十个类型）清单会长到把整页撑爆，
+         尾部那批全是 1%、2% 的零头，合成一行反而更好读。 */
+      const LEGEND_MAX = 20;
+      const legendRows = typeRows.slice(0, LEGEND_MAX);
+      const legendRest = typeRows.slice(LEGEND_MAX);
+      const legendHtml = typeRows.length
+        ? legendRows
+            .map((t) => {
+              const frac = totalMin > 0 ? (t.min / totalMin) * 100 : 0;
               return `<div class="north-dock-st-lg" data-tip="${esc(
-                `${g.name} · ${g.cnt} 条 · ${fmtDurCn(g.min)}`
+                `${t.group} · ${t.name} · ${t.cnt} 条 · ${fmtDurCn(t.min)}`
               )}">
-                <i class="north-dock-st-lg-dot" style="background:${esc(g.color)}"></i>
-                <span class="north-dock-st-lg-name">${esc(g.name)}</span>
+                <i class="north-dock-st-lg-dot" style="background:${esc(t.color)}"></i>
+                <span class="north-dock-st-lg-name">${esc(t.name)}</span>
                 <span class="north-dock-st-lg-val">${
-                  g.min > 0 ? esc(fmtDurCn(g.min)) : "—"
+                  t.min > 0 ? esc(fmtDurCn(t.min)) : "—"
                 }</span>
                 <span class="north-dock-st-lg-pct">${frac.toFixed(1)}%</span>
                 <span class="north-dock-st-lg-track"><i style="width:${Math.max(
                   2,
                   Math.round(frac)
-                )}%;background:${esc(g.color)}"></i></span>
+                )}%;background:${esc(t.color)}"></i></span>
               </div>`;
             })
-            .join("")
+            .join("") +
+          (legendRest.length
+            ? (() => {
+                const restMin = legendRest.reduce((s, t) => s + t.min, 0);
+                const frac = totalMin > 0 ? (restMin / totalMin) * 100 : 0;
+                return `<div class="north-dock-st-lg is-rest" data-tip="${esc(
+                  legendRest
+                    .map((t) => `${t.group} · ${t.name} · ${t.cnt} 条`)
+                    .join(" / ")
+                )}">
+                  <i class="north-dock-st-lg-dot" style="background:color-mix(in srgb, var(--b3-theme-on-surface-light) 45%, transparent)"></i>
+                  <span class="north-dock-st-lg-name">其他 ${legendRest.length} 项</span>
+                  <span class="north-dock-st-lg-val">${
+                    restMin > 0 ? esc(fmtDurCn(restMin)) : "—"
+                  }</span>
+                  <span class="north-dock-st-lg-pct">${frac.toFixed(1)}%</span>
+                  <span class="north-dock-st-lg-track"><i style="width:${Math.max(
+                    2,
+                    Math.round(frac)
+                  )}%;background:color-mix(in srgb, var(--b3-theme-on-surface-light) 45%, transparent)"></i></span>
+                </div>`;
+              })()
+            : "")
         : "";
 
       /* 折叠状态下，标题行右侧仍报一句「谁占了大头」——
@@ -17326,6 +17483,17 @@
             .map((g) => {
               const frac = totalMin > 0 ? ((g.min / totalMin) * 100).toFixed(0) : 0;
               return `${g.name} ${frac}%`;
+            })
+            .join(" · ")
+        : "";
+
+      /* 「时间占比」折叠时的提示：类型级的结论 —— 哪几件事吃掉了大头。 */
+      const shareHint = typeRows.length
+        ? typeRows
+            .slice(0, 3)
+            .map((t) => {
+              const frac = totalMin > 0 ? ((t.min / totalMin) * 100).toFixed(0) : 0;
+              return `${t.name} ${frac}%`;
             })
             .join(" · ")
         : "";
@@ -17405,27 +17573,36 @@
                 }
             </div>
 
-            <div class="north-dock-st-card">
-                <div class="north-dock-st-cardhead">
+            <div class="north-dock-st-card north-dock-st-fold ${
+              this.data.lifelogStatsShareOpen === true ? "" : "is-folded"
+            }">
+                <div class="north-dock-st-cardhead is-toggle" data-dock-stat-fold="share">
                     <span class="north-dock-st-cardtitle">时间占比</span>
-                    <span class="north-dock-st-cardsub">按你的分组</span>
+                    <span class="north-dock-st-cardsub">${
+                      this.data.lifelogStatsShareOpen === true
+                        ? "按具体类型"
+                        : esc(shareHint)
+                    }</span>
+                    <svg class="north-dock-st-chev" viewBox="0 0 24 24" width="13" height="13"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
-                ${donutHtml}
-                <div class="north-dock-st-legend">${legendHtml}</div>
-                ${
-                  legendHtml
-                    ? ""
-                    : `<div class="north-dock-st-empty">这段时间还没有能算出时长的记录</div>`
-                }
+                <div class="north-dock-st-foldbody">
+                    ${donutHtml}
+                    <div class="north-dock-st-legend">${legendHtml}</div>
+                    ${
+                      legendHtml
+                        ? ""
+                        : `<div class="north-dock-st-empty">这段时间还没有能算出时长的记录</div>`
+                    }
+                </div>
             </div>
 
             <div class="north-dock-st-card north-dock-st-fold ${
               this.data.lifelogStatsTreeOpen === true ? "" : "is-folded"
             }">
-                <div class="north-dock-st-cardhead is-toggle" data-dock-stat-fold="1">
+                <div class="north-dock-st-cardhead is-toggle" data-dock-stat-fold="tree">
                     <span class="north-dock-st-cardtitle">时间去哪了</span>
                     <span class="north-dock-st-cardsub">${
-                      this.data.lifelogStatsTreeOpen === true ? "按类型看明细" : esc(treeHint)
+                      this.data.lifelogStatsTreeOpen === true ? "按分组看明细" : esc(treeHint)
                     }</span>
                     <svg class="north-dock-st-chev" viewBox="0 0 24 24" width="13" height="13"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </div>
@@ -17461,21 +17638,30 @@
       } else if (nextBtn) {
         nextBtn.disabled = true;
       }
-      /* 「时间去哪了」折叠 / 展开：只切 class，不整页重画 —— */
-      const foldBtn = statsEl.querySelector("[data-dock-stat-fold]");
-      if (foldBtn) {
+      /* 两张可折叠卡的折叠 / 展开：只切 class，不整页重画 —— */
+      statsEl.querySelectorAll("[data-dock-stat-fold]").forEach((foldBtn) => {
         foldBtn.addEventListener("click", () => {
           const card = foldBtn.closest(".north-dock-st-fold");
           if (!card) return;
           const folded = card.classList.toggle("is-folded");
-          this.data.lifelogStatsTreeOpen = !folded;
+          const isShare = foldBtn.dataset.dockStatFold === "share";
+          if (isShare) this.data.lifelogStatsShareOpen = !folded;
+          else this.data.lifelogStatsTreeOpen = !folded;
           /* 标题行右侧那句话跟着换：展开时说明里面是什么，
              收起时直接给结论（谁占了大头）。 */
           const sub = foldBtn.querySelector(".north-dock-st-cardsub");
-          if (sub) sub.textContent = folded ? treeHint : "按类型看明细";
+          if (sub) {
+            sub.textContent = isShare
+              ? folded
+                ? shareHint
+                : "按具体类型"
+              : folded
+                ? treeHint
+                : "按分组看明细";
+          }
           this._persist("保存统计折叠状态");
         });
-      }
+      });
     }
 
 
@@ -18322,7 +18508,7 @@
       return normLineWidth(this.data && this.data.markLineWidth);
     }
 
-    /* 当前生效的记录行底色深浅（1 到 10 的整数），0 表示关闭 */
+    /* 当前生效的记录行底色深浅（0 到 10 的整数），0 表示关闭 */
     _bgOpacity() {
       return normBgOpacity(this.data && this.data.markBgOpacity);
     }

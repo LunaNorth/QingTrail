@@ -393,7 +393,9 @@
 }
 
 /* ===================== 回顾设置弹窗 =====================
-   推荐卡在最上面（多数人点一下就走），下面是三项逐项自定义。
+   结构只有两块：**常用**（预设芯片）与**自定义**（数字步进器）。
+   自定义区是常驻的 —— 不用先点「自定义」芯片才露出输入框：
+   想填 12 条，数字框一直在那儿，芯片只管"常用值"。
    芯片沿用「类型管理」那套轻量按钮的读法：选中 = 主色描边 + 淡底，
    不选 = 透明底 + 边框，扫一眼就知道当前是哪一档。 */
 .north-rvs .tt-modal__body {
@@ -403,87 +405,25 @@
 .tt-modal__panel.north-rvs--single {
   width: min(460px, 92vw);
 }
-.north-rvs-rec {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--b3-theme-primary) 7%, transparent);
-}
-.north-rvs-rec.is-active {
-  border-color: var(--b3-theme-primary);
-  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
-}
-.north-rvs-rec-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.north-rvs-rec-badge {
-  align-self: flex-start;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--b3-theme-primary);
-  color: #fff;
-  font-size: 10px;
-  line-height: 1.5;
-}
-.north-rvs-rec-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--b3-theme-on-background);
-}
-.north-rvs-rec-desc {
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--b3-theme-on-surface-light);
-}
-.north-rvs-rec-btn {
-  flex: 0 0 auto;
-  padding: 5px 12px;
-  border: 1px solid var(--b3-theme-primary);
-  border-radius: 6px;
-  background: var(--b3-theme-primary);
-  color: #fff;
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.north-rvs-rec-btn:hover {
-  opacity: 0.85;
-}
-.north-rvs-summary {
-  margin: 12px 2px 2px;
+/* 当前值：一句话说清"现在是什么" */
+.north-rvs-current {
+  margin-bottom: 12px;
   font-size: 12px;
   color: var(--b3-theme-on-surface-light);
 }
-.north-rvs-summary b {
+.north-rvs-current b {
   color: var(--b3-theme-on-background);
   font-weight: 600;
 }
-.north-rvs-summary-tag {
-  margin-left: 8px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--b3-theme-primary) 15%, transparent);
-  color: var(--b3-theme-primary);
-  font-size: 10.5px;
-}
-.north-rvs-fields {
-  margin-top: 10px;
+/* 两块：常用 / 自定义 */
+.north-rvs-sec {
+  padding: 11px 0 12px;
   border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 45%, transparent);
 }
-.north-rvs-row {
-  padding: 13px 2px;
-  border-bottom: 1px solid color-mix(in srgb, var(--b3-border-color) 35%, transparent);
-}
-.north-rvs-row:last-child {
-  border-bottom: none;
+.north-rvs-sec-title {
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--b3-theme-on-surface-light);
 }
 .north-rvs-chips {
   display: flex;
@@ -515,23 +455,21 @@
 .north-rvs-custom {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 9px;
-  font-size: 12px;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
   color: var(--b3-theme-on-surface-light);
 }
-.north-rvs-custom[hidden] {
-  display: none;
-}
+/* 自定义区：步进按钮 + 数字框 + 单位 + 确定 */
 .north-rvs-custom input {
-  width: 62px;
-  height: 27px;
-  padding: 0 8px;
+  width: 66px;
+  height: 30px;
+  padding: 0 6px;
   border: 1px solid color-mix(in srgb, var(--b3-border-color) 75%, transparent);
   border-radius: 7px;
   background: transparent;
   color: var(--b3-theme-on-background);
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
   text-align: center;
   outline: none;
@@ -539,6 +477,53 @@
 }
 .north-rvs-custom input:focus {
   border-color: var(--b3-theme-primary);
+}
+.north-rvs-step {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 75%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-size: 15px;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.north-rvs-step:hover {
+  background: var(--b3-list-hover);
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary);
+}
+.north-rvs-unit {
+  /* 单位带着「确定」一起靠右：宽屏时整行右侧对齐，
+     窄屏放不下时 auto 外边距自动归零，两项仍并排不散。 */
+  margin-left: auto;
+  white-space: nowrap;
+}
+.north-rvs-apply {
+  margin-left: 7px;
+  padding: 5px 13px;
+  border: 1px solid var(--b3-theme-primary);
+  border-radius: 7px;
+  background: var(--b3-theme-primary);
+  color: #fff;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.north-rvs-apply:hover {
+  opacity: 0.85;
+}
+.north-rvs-hint {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--b3-theme-on-surface-light);
 }
 
 /* 习惯设置：上面一行类型芯片，下面是「挑中的习惯」各自的门槛配置。
@@ -2225,7 +2210,7 @@
     color: color-mix(in srgb, var(--b3-theme-on-surface-light) 90%, transparent);
 }
 
-/* —— 环形图：按分组着色，一组一块 —— */
+/* —— 环形图：按具体类型着色，一类型一块 —— */
 .north-dock-st-donut {
     position: relative;
     width: 148px;
@@ -2270,7 +2255,7 @@
     white-space: nowrap;
 }
 
-/* —— 分组占比清单：色点 + 组名 + 时长 + 百分比 + 进度条 —— */
+/* —— 类型占比清单：色点 + 类型名 + 时长 + 百分比 + 进度条 —— */
 .north-dock-st-legend {
     display: flex;
     flex-direction: column;
@@ -2324,6 +2309,10 @@
     transition: opacity 0.15s;
 }
 .north-dock-st-lg:hover .north-dock-st-lg-track i { opacity: 0.75; }
+/* 清单尾部的合成行：整体压淡一档，别跟真类型抢眼 */
+.north-dock-st-lg.is-rest .north-dock-st-lg-name {
+    color: var(--b3-theme-on-surface-light);
+}
 
 /* —— 分组树：时间都去哪了（组 → 该组的类型） ——
    层级与「图谱」视图同一套：组名一行，组下的类型各占一行，
