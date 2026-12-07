@@ -15,8 +15,8 @@
   const DOCK_TYPE = "TimeTrailDock";
   /* 配置里的默认值版本号：改了一批「默认应该是什么」时 +1，
      onload 就会把老配置整体迁到新默认值一次（迁完写回这个号，不再重复迁）。
-     这样「默认开」对老用户也生效，而迁移之后用户自己的选择不会再被覆盖。 */
-  const DEFAULTS_VERSION = 3;
+      这样新的默认值对老用户也生效，而迁移之后用户自己的选择不会再被覆盖。 */
+  const DEFAULTS_VERSION = 4;
   /* 侧栏 Dock 的标题。它同时出现在两个地方：侧栏面板的标题、设置 → 快捷键里的条目名。
      坑：思源会把这份标题存进工作空间的本地存储（data/storage/local.json 的
      local-plugin-docks），之后**一直拿存档覆盖插件里的值** —— 所以光改这个常量，
@@ -61,9 +61,14 @@
     metric: "指标",
   };
 
-  /* —— 「间隔」块属性 ——
-     表格 / 时间轴里的「间隔」列是渲染时现算的，块上没地方存，
-     所以代码片段 / 主题想在块上直接把间隔显示出来，就得先把它落成块属性。
+  /* —— 「间隔」块属性（旧兼容槽位，默认不再写入） ——
+     表格 / 时间轴里的「间隔」列一直是渲染时现算的；早期为了给代码片段 / 主题
+     在块上直接显示，曾把它落成块属性。
+     ⚠️ 这正是 2026-12 多端冲突的根因：间隔依赖「同一篇日记里还有哪些记录」，
+     两端离线期间各记各的，同一条记录会算出不同值；两端各写一次，
+     同步时就判成「同一块改成不同值」→ 整篇生成 Conflicted 副本。
+     现在默认改为运行时显示（见 INTERVAL_VIEW_ATTR），不再写这个属性；
+     键名仍保留，供手动打开兼容开关时使用。
      键名跟随「属性名前缀」设置：custom-<前缀>-interval（默认 custom-lifelog-interval），
      与 custom-lifelog-time / -type / -content 同一族。
      值是表格那一列的原文（8分 / 1时22分），算法跟随「时间计算模式」+ 类型统计口径：
@@ -74,8 +79,21 @@
      （custom-tomato-idea-time / -interval，专供番茄工具箱读取）。那是别人家的槽位 ——
      番茄工具箱的 calcTimeInterval 会按**块的创建时间**重算同一个属性再覆盖回来，
      记录时间被事后改过时两边数字就分叉，同一个块一会儿 55m 一会儿 12m。
-     现在只写自己家的属性：单一写入方，结构上不可能再被覆盖。 */
+     现在只写自己家的属性：单一写入方，结构上不可能再被覆盖。
+     但这仍然挡不住「两端各自算、各自写」—— 所以默认已停写，见上面的说明。 */
   const LIFELOG_INTERVAL_KEY = "interval";
+  /* 运行时给块挂的「间隔」展示属性（data-tt-interval）。
+     注意：它不是思源的块属性，不会被写进 .sy、不会同步、也不进数据库。
+     原来的 custom-<前缀>-interval 是按「邻近日记条目」现算的派生值，
+     两端离线期间看到的条目不同 → 算出来不同 → 同步时同一块两边值不一样
+     → 整篇生成 Conflicted 副本。现在间隔只在这里按需渲染，
+     文档里只保留「记录本身」的事实（time / type / content / date / created）。 */
+  const INTERVAL_VIEW_ATTR = "data-tt-interval";
+  /* 运行时「这条记录当前没有间隔」的标记。
+     和 data-tt-interval 分开：空串的 attr() 仍会占位，也会让内核的 ::after
+     空格重新显形；用独立标记既能压掉旧 custom-*-interval 的兜底显示，
+     又不会触发角标 / 行内布局。 */
+  const INTERVAL_NONE_ATTR = "data-tt-nointerval";
   /* 任务完成状态落在块属性上：custom-<前缀>-taskdone，值 "1" = 已完成，空串 = 未完成。
      为什么存块属性而不是另开一份插件数据：
        1. 它天然跟着块走 —— 记录被剪切 / 移动 / 导出，完成状态一起过去；
@@ -1212,6 +1230,26 @@
     return `${m[1]}-${pad2(mo)}-${pad2(d)}`;
   };
 
+  /* 同步冲突副本的标题形如：
+       2026-12-05 (Conflicted 2026-12-05 23:20:24)
+       2026-12-05（冲突 2026-12-05 23:20:24）
+     这类文档是思源在块级三方合并失败后生成的**临时副本**，不是正常日记。
+     插件对它们只读：可以显示记录，但绝不再往里写属性 / 追加内容，
+     否则下一次同步会把副本里的分歧继续放大。 */
+  const isConflictTitle = (title) => {
+    const s = String(title == null ? "" : title);
+    return (
+      /* 不能用 \b：JS 的单词边界只认 ASCII 字母数字，「冲突」后面跟全角
+         括号时 \b 不成立，中文命名的冲突副本会漏判。这里要求「冲突」后面
+         只能是右括号或日期，避免把「（冲突记录）」这类正常标题误判；
+         同时兼容两种括号与英文 Conflicted。 */
+      /[（(]\s*(?:Conflicted(?![A-Za-z])|冲突(?=\s*(?:[)）]|\d{4}[-/.]\d{1,2}[-/.]\d{1,2})))/i.test(
+        s
+      ) ||
+      /\bConflicted\s+\d{4}-\d{2}-\d{2}/i.test(s)
+    );
+  };
+
   /* 解析记录行文本；列表项先行去掉行首标记 */
   const parseLine = (raw) => {
     if (!raw) return null;
@@ -1256,9 +1294,14 @@
       /* 间隔属性同步的防抖定时器（key = 文档 ID）与补写进行中的标记 */
       this._intervalSyncTimers = new Map();
       this._intervalBackfilling = false;
+      /* 间隔运行时缓存：文档 ID → Map(块 ID → 间隔文案)。
+         思源重渲染会把 DOM 上的 data-tt-interval 冲掉，
+         这里保留一份，重渲染时直接重贴，不必再查库。 */
+      this._intervalViewCache = new Map();
+      this._intervalPaintTimers = new Map();
       /* 时间戳归一化进行中的标记 */
       this._normalizing = false;
-      /* 文档元信息缓存：id → { date, daily } */
+      /* 文档元信息缓存：id → { date, daily, box, title, conflict } */
       this._docMeta = new Map();
       this._observers = [];
       this._boundEditors = new WeakSet();
@@ -1412,7 +1455,7 @@
     async onload() {
       this.data = await this.loadData(DATA_KEY).catch(() => ({}));
       if (!this.data || typeof this.data !== "object") this.data = {};
-      /* 默认值版本：3
+      /* 默认值版本：4
          第 2 版把一批开关的默认值统一挪到「推荐档」：
            记录底色        0%（关闭） → 3%
            Dock 侧边栏显示 关 → 开
@@ -1421,6 +1464,10 @@
            时间图标        关 → 开
            回顾默认展开全文 关 → 开
          第 3 版把回顾周期从「每天」改成「每周」（原来的推荐值）。
+         第 4 版把「间隔属性」默认关掉 —— 它是按**邻近日记条目**现算的派生值，
+         两台设备离线期间看到的条目不同，算出来必然不同；一旦写进块属性，
+         同步就会判成「同一块改成不同值」并生成 Conflicted 副本。
+         间隔照常显示（改为运行时计算），只是不再写进会同步的文档。
          这几项老配置里存的就是旧的默认值（关），事后看不出「用户主动关过」
          和「从没碰过」，所以用版本号整体迁移一次；迁移之后用户再动就只影响
          自己，不会被下一次升级覆盖回去。 */
@@ -1438,6 +1485,9 @@
         }
         if (this.data.defaultsVersion < 3) {
           this.data.reviewCadence = DEFAULT_REVIEW_CADENCE;
+        }
+        if (this.data.defaultsVersion < 4) {
+          this.data.intervalAttrs = false;
         }
         this.data.defaultsVersion = DEFAULTS_VERSION;
         /* 落盘放到 onload 末尾统一做：这里的 this.data 还有几处没归一化完
@@ -1488,18 +1538,20 @@
       this.data.recordScope = normRecordScope(this.data.recordScope);
       /* 时间计算模式：默认结束模式，只接受候选档位 */
       this.data.timeCalcMode = normTimeMode(this.data.timeCalcMode);
-      /* 间隔属性：默认开 —— 记录本来就自带 time / type / content 一串属性，
-         再多一个同族的 interval 不突兀，代码片段 / 主题才有东西可显示。
-         老配置里这一项叫 tomatoIdeaAttrs（那会儿写的是番茄插件的槽位），
-         只把「明确关过」的意图继承过来，其余一律按默认开。 */
+      /* 间隔属性：默认关 —— 间隔是「相邻记录」算出来的派生值，
+         不是这条记录自身的事实。写进块属性后会随文档同步，
+         两端离线期间看到的邻条不同，算出的值就不同，同步必判冲突。
+         显示不再依赖它（见 _syncIntervalAttrs / INTERVAL_VIEW_ATTR），
+         只有明确需要旧块属性的主题 / 片段才手动打开。
+         老配置里这一项叫 tomatoIdeaAttrs，统一按「关」处理。 */
       if (typeof this.data.intervalAttrs !== "boolean") {
-        this.data.intervalAttrs = this.data.tomatoIdeaAttrs !== false;
+        this.data.intervalAttrs = false;
       }
       delete this.data.tomatoIdeaAttrs;
       /* 间隔显示：默认开 —— 装上直接在块上看到间隔，不必再自己装一段 CSS 代码片段
          （原「记录间隔显示片段 v5」的功能已收进插件，见 _ensureIntervalStyle）。
-         它只管「显示」，与「间隔属性」解耦：关掉显示，interval 属性照写，
-         主题 / 自己写片段的用户照样能取到数据。 */
+         它只管「显示」，与「间隔属性」解耦：关掉显示不会影响记录本身，
+         兼容开关打开时旧属性仍会写入；默认两者互不依赖。 */
       if (typeof this.data.intervalBadge !== "boolean") {
         this.data.intervalBadge = true;
       }
@@ -1550,21 +1602,10 @@
       /* 生成间隔角标样式（把记录间隔贴到正文右侧；纯 CSS，零逐块开销） */
       this._ensureIntervalStyle();
 
-      /* 一次性补写：interval 是后加的属性，老记录上还没有，
-         装上带间隔属性的版本后第一件事就是把历史记录补齐一次
-         （代码片段 / 主题才有东西可显示）。
-         标记只在**补写跑完**之后才落盘：中途退出 / 报错的话下次启动自动重来，
-         免得留下「标了却没补全」的僵尸状态。 */
-      if (this._intervalAttrOn() && !this.data.intervalBackfilled) {
-        setTimeout(() => {
-          this._backfillIntervalAttrs()
-            .then(() => {
-              this.data.intervalBackfilled = true;
-              this._persist("保存间隔属性补写标记");
-            })
-            .catch(() => {});
-        }, 4000);
-      }
+      /* 旧版会把 interval 写进块属性；现在默认不再写。
+         已存在的历史 interval 值保持原样（不主动删 —— 删也是一次写入，
+         而且可能有用户的主题还在读它）；这里只负责把界面上的显示切到
+         运行时计算，不再产生新的派生值。 */
 
       /* 时间戳归一化：把历史上用「本机墙上时钟」写下的 updated 换成确定性值。
          多端同步冲突的历史包袱（手机端 12:42:49 / Windows 端 12:56:17）
@@ -1743,6 +1784,14 @@
         } catch (e) {}
       });
       this._intervalSyncTimers.clear();
+      /* 间隔重贴的防抖定时器与运行时缓存 */
+      this._intervalPaintTimers.forEach((t) => {
+        try {
+          clearTimeout(t);
+        } catch (e) {}
+      });
+      this._intervalPaintTimers.clear();
+      if (this._intervalViewCache) this._intervalViewCache.clear();
       /* 摘掉光标监听 */
       if (this._onSelectionChange) {
         document.removeEventListener("selectionchange", this._onSelectionChange);
@@ -2035,37 +2084,43 @@
                所以这里必须自己再调一次，否则改完设置当场看不到变化。 */
             this._refreshLifeLogDockContent();
             this._refreshCalendarTabs();
+            /* 块上的间隔角标也是同一套口径：重算当前打开的文档即可（不写库） */
+            this._backfillIntervalAttrs();
             const label =
               (TIME_MODE_OPTIONS.find((o) => o.value === mode) || {}).label || mode;
             showMessage(`${NAME}：时间计算模式已改为「${label}」`);
-            /* 间隔（含轻迹自己的间隔属性）跟的就是这套口径：全部重算一遍 */
-            this._backfillIntervalAttrs();
           },
         })
       );
 
-      /* —— 控制设置：间隔属性 ——
-         开启后每条记录额外写 custom-<前缀>-interval（相邻间隔，如 55分 / 1时22分），
-         代码片段 / 主题靠它在块上直接显示间隔。
-         口径与时间轴 / 表格 / 统计完全同源：时间计算模式（end / start）+
-         类型统计口径（只记录不参与、起点截断）；首条记录或「起点」不带值，
-         块上就不显示，跟表格里的「—」一致。
-         只写自己家的属性 —— 原先写的是番茄速记那两个固定名字（对方插件的槽位），
-         会被番茄工具箱按块创建时间覆盖回来，见文件头那段教训。
-         关掉只停新写，已写入的属性保留（数据不丢）。 */
+      /* —— 控制设置：间隔属性（兼容旧主题，默认关） ——
+         间隔是按「相邻记录」现算的派生值，不是记录自身的事实。
+         写进块属性后会随 .sy 同步：两端离线期间看到的邻条不同，
+         算出来就不同 → 同步判成「同一块改成不同值」→ 整篇 Conflicted。
+         所以默认只做运行时显示（_syncIntervalAttrs 挂 data-tt-interval），
+         不再写块属性；这里保留开关，仅供仍在读旧属性的主题 / 片段手动打开。
+         打开后会恢复旧行为（写入 custom-<前缀>-interval），请自行承担多端冲突风险。 */
       controlCard.appendChild(
         this._buildRow({
-          title: "间隔属性",
+          title: "间隔属性（兼容旧主题）",
           desc:
-            "开启后每条记录额外写 interval 属性（相邻间隔，如 55分 / 1时22分），口径与时间轴、表格一致；块上的显示交给下面的「间隔显示」。",
+            "默认关闭。间隔已改为运行时显示，不再写入会同步的块属性（避免多端冲突）。仅当你的主题 / 代码片段必须读取旧属性时才打开 —— 打开后两端离线编辑同一篇日记仍可能生成冲突副本。",
           controlType: "toggle",
           value: !!this.data.intervalAttrs,
           onChange: (v) => {
             this.data.intervalAttrs = v;
             this._persist("保存间隔属性开关");
-            if (v) this._backfillIntervalAttrs();
-            /* 显示依赖这个开关，跟着联动 */
+            /* 两种切换都要重算当前文档：
+               打开 → 补写旧属性；关闭 → 把旧属性的显示压掉（空 data-tt-interval），
+               否则界面会停在「显示着上一轮属性值」的状态。 */
+            /* 标记样式里「没有角标就隐藏内核 ::after」的规则依赖兼容开关：
+               关闭兼容后，历史 interval 属性也不该再撑出空占位。 */
+            this._ensureMarkStyle();
             this._ensureIntervalStyle();
+            this._backfillIntervalAttrs();
+            if (v) {
+              showMessage(`${NAME}：已开启旧间隔属性写入，多端同步可能产生冲突`);
+            }
           },
         })
       );
@@ -2073,21 +2128,34 @@
       /* —— 控制设置：间隔显示 ——
          原「记录间隔显示片段 v5」那段 CSS 的功能已收进插件：开启后间隔直接贴在
          块正文右侧，不必再自己去装代码片段、也不必担心插件升级后片段失效。
-         实现是纯 CSS（::after + attr(属性名)），浏览器只做 paint ——
-         若改成 JS 给每个块插一个角标元素，就是每条记录一次 DOM 写 + 一次重排，
-         几百条记录就够卡了，文档每次重渲染还得重插一遍。这里零 JS、零监听。
-         关掉只停显示，interval 属性照写 —— 自己用主题 / 片段接管显示的人不必二选一。 */
+         显示仍是纯 CSS（::after + attr()），浏览器只做 paint；
+         区别是值来自运行时挂的 data-tt-interval，而不是会同步的块属性。
+         关掉只停显示，不会影响记录本身，也不会写任何块属性。 */
       controlCard.appendChild(
         this._buildRow({
           title: "间隔显示",
           desc:
-            "开启后把间隔直接贴在块正文右侧（需「间隔属性」为开），无需再装代码片段。纯 CSS，零额外开销；关掉只停显示，属性照写。",
+            "开启后把间隔直接贴在块正文右侧（运行时计算，不写库、不参与同步）。纯 CSS 显示，零额外开销。",
           controlType: "toggle",
           value: this._intervalBadgeOn(),
           onChange: (v) => {
             this.data.intervalBadge = v;
             this._persist("保存间隔显示开关");
             this._ensureIntervalStyle();
+            if (!v) {
+              /* 关掉显示时把运行时标记也撤掉：否则再次打开文档前，
+                 旧标记会一直留在 DOM 上；旧属性兼容若也关着，
+                 这些标记没有任何意义。 */
+              document
+                .querySelectorAll(
+                  `[${INTERVAL_VIEW_ATTR}], [${INTERVAL_NONE_ATTR}]`
+                )
+                .forEach((n) => {
+                  n.removeAttribute(INTERVAL_VIEW_ATTR);
+                  n.removeAttribute(INTERVAL_NONE_ATTR);
+                });
+            }
+            this._backfillIntervalAttrs();
           },
         })
       );
@@ -15961,6 +16029,13 @@
       const saveBtn = container.querySelector("[data-cal-edit-save]");
       if (saveBtn) saveBtn.disabled = true;
       try {
+        /* 冲突副本只读：先确认这条记录不在 (Conflicted ...) 文档里。
+           副本是待合并的临时文件，继续往里写属性只会扩大分歧。 */
+        if (await this._isConflictBlock(raw)) {
+          this._closeCalEdit(container);
+          showMessage(`${NAME}：这是同步冲突副本，只读，请先合并回原日记`);
+          return;
+        }
         await this._request("/api/block/updateBlock", {
           id: raw,
           dataType: "markdown",
@@ -16017,12 +16092,20 @@
        写属性带上这一族的全量 —— 先 getBlockAttrs 拿全量，再把目标键改掉、
        整份写回去。（实测 setBlockAttrs 是 merge，只传一个键不会清掉别的键；
        这里仍然整套写回去，两种语义下都稳。）
+       唯一例外是旧的 custom-*-interval：它是按邻条现算的派生值，默认已经
+       不再写入；勾选任务时如果原样回写，就会把两端曾经算出的不同值再推一次。
+       所以回写前把它剔掉 —— merge 语义下“不写”等于保持原样，不会删用户数据。
        清空时写空串而不是 delete：setBlockAttrs 对空值就是删属性，
        语义一致，也省得再引一个 removeBlockAttrs 接口。 */
     async _toggleTaskDone(container, blockId, done) {
       const raw = String(blockId || "").replace(/^lifelog_dock_/, "");
       if (!this._validId(raw)) {
         showMessage(`${NAME}：这条任务找不到对应的块`);
+        return;
+      }
+      /* 冲突副本只读：勾选状态也要写块属性，同样不能落到副本上。 */
+      if (await this._isConflictBlock(raw)) {
+        showMessage(`${NAME}：这是同步冲突副本，只读，请先合并回原日记`);
         return;
       }
       const key = this._attr(TASK_DONE_KEY);
@@ -16034,8 +16117,10 @@
         showMessage(`${NAME}：读取块属性失败，稍后再试`);
         return;
       }
-      /* 整份回写：除了完成状态，其余属性原样带上（见上面那段注释） */
+      /* 整份回写：除了完成状态，其余属性原样带上（见上面那段注释）。
+         但旧间隔属性不再回写：它是派生值，不应借一次勾选重新参与同步。 */
       const attrs = Object.assign({}, existing, { [key]: done ? "1" : "" });
+      delete attrs[this._attr(LIFELOG_INTERVAL_KEY)];
       /* 「上次更新」也用记录自身的发生时刻，不用本机时钟：
          完成状态是用户点出来的，两端本来就可能不一致（这是用户意图，理应同步），
          再叠一个「谁先点谁的时间戳」只会让冲突更容易发生。
@@ -16975,7 +17060,7 @@
           const md = `${hh}:${mm} ${type}：${content}`;
           const info = parseLine(md);
           /* 选目标文档：记录范围放开且当前文档在范围内时写当前文档，
-             否则写今日日记（失败原因由 _ensureDailyNote 内部提示） */
+             否则写目标日期的日记（失败原因由 _ensureDailyNote 内部提示） */
           const target = await this._pickRecordTarget();
           if (!target) return;
           /* 追加内容块 */
@@ -17781,11 +17866,12 @@
     }
 
     /* 读取文档元信息（带缓存）：
-       { date: YYYY-MM-DD, daily: boolean, box: 笔记本ID, title: 文档标题 }
-       daily 表示是否为每日笔记（带 custom-dailynote-YYYYMMDD 属性）。 */
+       { date, daily, box, title, conflict }
+       daily    —— 是否为每日笔记（带 custom-dailynote-YYYYMMDD 属性）
+       conflict —— 是否为同步冲突副本（(Conflicted ...)），只读不写 */
     async _docMetaOf(docId) {
       if (!this._validId(docId)) {
-        return { date: "", daily: false, box: "", title: "" };
+        return { date: "", daily: false, box: "", title: "", conflict: false };
       }
       if (this._docMeta.has(docId)) return this._docMeta.get(docId);
       /* 请求期间先占位一个 Promise；resolve 后把缓存替换成「已解析对象」，
@@ -17806,6 +17892,7 @@
             daily: false,
             box: "",
             title: "",
+            conflict: false,
           };
         });
       this._docMeta.set(docId, pending);
@@ -17815,7 +17902,7 @@
     async _fetchDocMeta(docId) {
       const created = compactDate(String(docId).slice(0, 8));
       if (!this._validId(docId)) {
-        return { date: created, daily: false, box: "", title: "" };
+        return { date: created, daily: false, box: "", title: "", conflict: false };
       }
       /* 1. 文档属性：找 custom-dailynote-YYYYMMDD（键名或取值命中都算日记） */
       let dailyDate = "";
@@ -17852,7 +17939,12 @@
          两边会算出不同日期，写进块属性就成了一次「两端改成不同值」的冲突。
          实在判不出来就让 date 为空，_tagAttrs 会跳过这个键 —— 不写就没有分歧。 */
       const date = dailyDate || dateFromText(title) || created;
-      return { date, daily: !!dailyDate, box, title };
+      /* 同步冲突副本（(Conflicted ...)）只读：
+         它们是思源合并失败时留下的临时文档，里面的块 ID 与正文可能和原文
+         各成一套。往副本里写属性 / 追加记录，只会在下一次同步时继续制造分歧。
+         这里把判定结果放进 meta，所有写入路径统一看这一个标记。 */
+      const conflict = isConflictTitle(title);
+      return { date, daily: !!dailyDate, box, title, conflict };
     }
 
     /* 当前记录范围：daily（仅日记）/ notebook（指定笔记本）/ all（全部文档） */
@@ -17864,6 +17956,10 @@
        notebook 档若没选笔记本，退回「仅日记」判定，避免整档失效。 */
     _inScope(meta) {
       if (!meta) return false;
+      /* 冲突副本一律不进入写入路径：可以显示（只读），但不再打标 / 补写属性。
+         「只读」而不是「完全忽略」—— 副本里往往有比原文更全的记录，
+         用户在合并前仍然需要看到它们。 */
+      if (meta.conflict) return false;
       const scope = this._recordScope();
       if (scope === "all") return true;
       if (scope === "notebook") {
@@ -17917,19 +18013,30 @@
 
     /* Dock「＋添加记录」的写入目标。
        记录范围放开后优先写「当前打开的文档」——所见即所记；
-       当前文档不在范围内、或没打开文档时，回落到今日日记。
+       当前文档不在范围内、或没打开文档时，回落到目标日期的日记。
+       当前打开的是冲突副本时，回到同一天的正常日记，绝不写入副本。
        返回 { docId, date }，失败时返回 null（提示已在内部发出）。 */
     async _pickRecordTarget() {
-      if (this._recordScope() !== "daily") {
-        const currentId = this._activeDocId();
-        if (currentId) {
-          const meta = await this._docMetaOf(currentId);
-          if (this._inScope(meta)) {
-            return { docId: currentId, date: meta.date };
-          }
+      /* 冲突副本只读：当前打开的如果是 (Conflicted ...)，不要再往里追加，
+         而是回到同一天的正常日记 —— 副本是待合并的临时文件，往里写只会扩大分歧。
+         注意不能一律回到「今天」：用户可能正在看旧日期的冲突副本，
+         记录必须写回那一天，否则会串到今天的日记里。 */
+      const currentId = this._activeDocId();
+      let conflictDay = "";
+      if (currentId) {
+        const currentMeta = await this._docMetaOf(currentId);
+        if (currentMeta && currentMeta.conflict) {
+          conflictDay = String(currentMeta.date || "").replace(/-/g, "");
+          showMessage(
+            `${NAME}：当前是同步冲突副本（只读），已改为写入${
+              currentMeta.date ? ` ${currentMeta.date} ` : "同一天"
+            }的正常日记`
+          );
+        } else if (this._recordScope() !== "daily" && this._inScope(currentMeta)) {
+          return { docId: currentId, date: currentMeta.date };
         }
       }
-      const docId = await this._ensureDailyNote();
+      const docId = await this._ensureDailyNote(conflictDay || undefined);
       if (!docId) return null;
       const meta = await this._docMetaOf(docId);
       /* 兜底用日记文档自己的创建日，不用「今天」：
@@ -17940,19 +18047,56 @@
       };
     }
 
-    /* 创建或打开今日日记并补记 custom-dailynote 属性；失败返回空串。
-       createDailyNote 成功时若文档已存在会直接返回其 ID，因此本方法可重复调用。 */
-    async _ensureDailyNote() {
+    /* 创建或打开指定日期的日记并补记 custom-dailynote 属性；失败返回空串。
+       day 为 YYYYMMDD；不传时按本机今天。传旧日期时只复用已有日记，
+       找不到就返回空串 —— createDailyNote 只能创建今天的文档，
+       不能拿它去补一个旧日期，否则会把记录错误地写进今天。
+
+       为什么要先查一遍再 createDailyNote：
+         思源的 createDailyNote 只会按「笔记本 + 当天路径」找文档；
+         两台设备的日记保存路径 / 模板稍有差异时，它会在各自那边各建一份
+         同名文档，同步后就被重命名为 (Conflicted ...)，而且两边的
+         custom-lifelog-* 属性会各写一套。
+         这里先按「目标日期的 custom-dailynote 属性」查现有文档：
+           · 查到多份 → 取最早创建的那份（ID 前缀即创建时刻，确定性），
+             并提示用户还有副本，建议合并；
+           · 查到一份 → 直接用它，不再让内核重复创建；
+           · 查不到 → 才交给 createDailyNote。
+         这样即使两端路径设置不同，只要日记属性已经同步过来，就不会再建第二份。 */
+    async _ensureDailyNote(dayArg) {
       const notebook = this._getNotebook();
       if (!notebook) {
         showMessage(`${NAME}：请先在插件设置中选择日记笔记本`);
         this._openSettings();
         return "";
       }
+      const day = /^\d{8}$/.test(String(dayArg || "")) ? String(dayArg) : today();
       try {
         await this._request("/api/notebook/openNotebook", { notebook });
       } catch (e) {
         /* 已打开的笔记本会报错，这里忽略；其它错误留给下一步暴露 */
+      }
+      /* 1. 先查目标日期已有的日记（按属性，不依赖路径 / 标题） */
+      const existing = await this._findDailyNotes(notebook, day);
+      if (existing.length > 0) {
+        const docId = existing[0];
+        if (existing.length > 1) {
+          showMessage(
+            `${NAME}：${compactDate(day) || "该日期"}有 ${
+              existing.length
+            } 篇日记，已使用最早创建的那篇；请到文档树核对其余副本`
+          );
+        }
+        await this._markDaily(docId);
+        return docId;
+      }
+      /* 旧日期没有正常日记：不要调用 createDailyNote（它只会建今天），
+         否则记录会串到今天的日记里。交给用户先处理冲突副本。 */
+      if (day !== today()) {
+        showMessage(
+          `${NAME}：没有找到 ${compactDate(day)} 的正常日记，请先合并冲突副本后再记录`
+        );
+        return "";
       }
       let docId = "";
       try {
@@ -17974,6 +18118,59 @@
       return docId;
     }
 
+    /* 查某个笔记本里「某一天」的日记文档 ID 列表（按创建时间升序）。
+       判定口径与 _fetchDocMeta 一致：属性键或取值命中 custom-dailynote-YYYYMMDD。
+       用 SQL 直接查属性，避免把整个笔记本的文档都拉下来。
+       返回的 ID 用块 ID 前缀（创建时刻）排序 —— 两端算出来顺序一样。 */
+    async _findDailyNotes(notebook, day) {
+      if (!this._validId(notebook) || !/^\d{8}$/.test(day)) return [];
+      try {
+        /* 必须走 _sqlAll 分页：无 LIMIT 的查询会被内核按「搜索结果显示数」
+           截到前 64 行。日记属性一多，目标那天就可能落在截断之外 ——
+           于是明明已有日记，插件却以为没有，又让 createDailyNote 建一份，
+           正是「同名日记副本」的来源之一。 */
+        /* 先精确查这一天的属性键（属性键 = custom-dailynote-YYYYMMDD），
+           再补一次「取值命中」的宽松查询。前者通常只有一篇，分页开销很小；
+           后者兜住手工把日期写进 value 的情况。 */
+        const rows = await this._sqlAll(
+          `SELECT b.id AS id, b.content AS title, a.name AS name, a.value AS value ` +
+            `FROM attributes a INNER JOIN blocks b ON b.id = a.block_id ` +
+            `WHERE b.box = '${notebook}' AND b.type = 'd' ` +
+            `AND a.name = 'custom-dailynote-${day}' ` +
+            `ORDER BY b.id`
+        );
+        try {
+          const loose = await this._sqlAll(
+            `SELECT b.id AS id, b.content AS title, a.name AS name, a.value AS value ` +
+              `FROM attributes a INNER JOIN blocks b ON b.id = a.block_id ` +
+              `WHERE b.box = '${notebook}' AND b.type = 'd' ` +
+              `AND a.name LIKE 'custom-dailynote-%' AND a.value = '${day}' ` +
+              `ORDER BY b.id`
+          );
+          rows.push(...loose);
+        } catch (e) {
+          /* 宽松查询失败不影响精确命中 */
+        }
+        const ids = new Set();
+        for (const row of rows) {
+          /* 冲突副本即便带着日记属性也不算「目标日期的日记」：
+             它是待合并的临时文件，不能作为写入目标。 */
+          if (isConflictTitle(row.title)) continue;
+          const keyDay = compactDate(
+            String(row.name || "").slice("custom-dailynote-".length)
+          );
+          const valDay = compactDate(row.value);
+          if (keyDay === compactDate(day) || valDay === compactDate(day)) {
+            if (this._validId(row.id)) ids.add(row.id);
+          }
+        }
+        return Array.from(ids).sort();
+      } catch (e) {
+        console.warn(`${NAME}：查询已有日记失败`, e);
+        return [];
+      }
+    }
+
     /* 内核报错翻译：createDailyNote 的失败原因偏隐晦，这里补上可照做的下一步。
        两种常见情况：笔记本未设置每日笔记保存路径、笔记本不存在。 */
     _dailyNoteErrorHint(msg) {
@@ -17987,11 +18184,15 @@
       return m || "未知错误";
     }
 
-    /* 若文档尚未带 custom-dailynote-YYYYMMDD 属性，则补上今日日期标记 */
+    /* 若文档尚未带 custom-dailynote-YYYYMMDD 属性，则补上日期标记；
+       日期取文档 ID 的创建日，不用本机今天（旧日期补记不能标成今天）。 */
     async _markDaily(docId) {
       try {
         const meta = await this._docMetaOf(docId);
         if (meta.daily) return;
+        /* 冲突副本只读：不补日记属性 —— 补上去等于把副本「转正」，
+           下次同步它就会被当成另一篇正式日记，继续和原文抢位置。 */
+        if (meta.conflict) return;
         /* 日记日期取文档自己的创建日期（思源日记也是这个口径），
            不用 today()：跨零点、或者两台设备时区不同的时候，
            today() 在两端会算出不同日期，同一个文档上就会多出一枚日记属性
@@ -18132,7 +18333,7 @@
 
     /* ===================== 间隔属性同步 ===================== */
 
-    /* 「间隔属性」开关是否打开（默认开，默认值在 onload 里补） */
+    /* 「间隔属性」开关是否打开（默认关，默认值在 onload 里补） */
     _intervalAttrOn() {
       return !!(this.data && this.data.intervalAttrs);
     }
@@ -18184,16 +18385,45 @@
       }
     }
 
-    /* 同步一个文档里全部记录的「间隔」属性。传文档 ID。
-       记录按**内容**解析（与打标同一套 parseLine，不依赖属性索引 ——
-       刚打完标的新块属性可能还没建好索引，内容是立即可查的）。
-       算出每条的期望值后与现有属性比对，只写有变化的那几条 ——
-       稳定状态下同步是零写入，防抖反复触发也不产生写放大。
-       值是表格 / 时间轴那一列的原文（8分 / 1时22分），空串 = 这条本就不该有，
-       写空串等于把属性清掉（思源不保留空值属性）。 */
+    /* 某个块是否住在同步冲突副本里（(Conflicted ...) / （冲突 ...））。
+       所有「要写块属性」的入口都先过这一道：
+       副本是思源合并失败留下的临时文件，插件只展示、不写入。 */
+    async _isConflictBlock(id) {
+      if (!this._validId(id)) return false;
+      const rootId = await this._rootIdOf(id);
+      if (!rootId) return false;
+      const meta = await this._docMetaOf(rootId);
+      return !!(meta && meta.conflict);
+    }
+
+    /* 计算一个文档里每条记录的「间隔」，然后**只渲染到界面上**，不写库。
+
+       为什么不再写块属性：
+         间隔 = 当前记录时间 − 上一条记录时间（或下一条 − 当前）。
+         它依赖「同一天有哪些记录」这份上下文。两台设备离线期间各记各的，
+         同一条 18:40 的记录，手机端看到的上一条是 17:12（算出 1时28分），
+         Windows 端看到的是 17:53（算出 47分）—— 两端都为同一个块写 interval，
+         值必然不同；思源做块级三方合并时判成「同一块被改成不同值」，
+         无法自动合并，于是整篇生成 Conflicted 副本。
+
+       所以这里把间隔彻底改成**派生视图**：
+         · 数据源仍是文档里的记录（内容 / 时间，随文档正常同步）；
+         · 算出结果挂到 DOM 的 data-tt-interval 上，由 CSS 显示；
+         · 不 setBlockAttrs、不写 interval 属性 —— 同步文档里没有这个值，
+           也就没有可冲突的第二份值。
+       代价是间隔只在打开文档时可见（跟时间轴、表格里的「间隔」列一样），
+       主题 / 代码片段若想拿它做样式，请改用 [data-tt-interval]。
+
+       传文档 ID；块 ID 由调用方先归到根。 */
     async _syncIntervalAttrs(rootId) {
-      if (!this._intervalAttrOn() || !this._validId(rootId)) return;
-      const aInterval = this._attr(LIFELOG_INTERVAL_KEY);
+      /* 显示与「旧属性兼容」是两个独立开关：
+         关掉角标但打开兼容时，仍然要更新旧块属性；两个都关才完全跳过。 */
+      if (
+        (!this._intervalBadgeOn() && !this._intervalAttrOn()) ||
+        !this._validId(rootId)
+      ) {
+        return;
+      }
       let rows = [];
       try {
         /* 必须走 _sqlAll 分页：无 LIMIT 的语句会被内核按默认 64 行截断，
@@ -18222,7 +18452,6 @@
         .filter((x) => x && x.min !== null)
         /* 同分钟的先后无所谓，但要有个确定的次序 —— 以块 ID 决胜负 */
         .sort((a, b) => a.min - b.min || (a.id < b.id ? -1 : 1));
-      if (!recs.length) return;
       /* 间隔口径 = 时间计算模式 + 类型统计口径（_typeStatRole），
          与时间轴 / 表格 / 统计共用同一份算法，本函数不另算一套：
          end（默认）当前 − 上一条；start 下一条 − 当前。
@@ -18252,15 +18481,59 @@
         }
         want.set(recs[i].id, dur !== null && dur > 0 ? fmtDurText(dur) : "");
       }
-      /* 现有属性一次查齐（join blocks 用 root_id 圈定本文档）。
-         同样要分页：只看到前 64 条的话，后面的块会被当成「本来就没有属性」，
-         于是每轮同步都重写一遍（写放大），旧值也清不掉。
-         这里连「完成状态」一起查：回写时要把它原样带上，
-         别让间隔同步顺手把任务打回未完成。
-         （setBlockAttrs 实测是 merge：只写一个键不会动别的键。
-           所以这里只写「间隔 + 完成状态」两个键，
-           不去动 content / type / date / updated —— 少写少碰，
-           也避免和别处的写入互相覆盖。） */
+      /* 只改 DOM：把算好的间隔挂到对应块上，由 _ensureIntervalStyle 的
+         [data-tt-interval] 规则显示。没有对应 DOM 的块（文档没打开）直接跳过，
+         等下次打开时再算 —— 反正不落库，不存在「必须补写」的问题。 */
+      this._intervalViewCache.set(rootId, want);
+      /* 「间隔显示」关掉时，不要往 DOM 上挂运行时标记：
+         否则它会压掉旧属性的兜底（:not([data-tt-interval])），
+         用户只开兼容开关反而看不到任何角标。 */
+      if (this._intervalBadgeOn()) {
+        /* 先清掉「曾经是记录、现在已经不是」的旧标记：
+           用户把某行改成普通文本后，它不在 want 里，若不清理，
+           data-tt-interval 会一直留在节点上，角标看起来像没更新。 */
+        const editor = Array.from(
+          document.querySelectorAll(".protyle-wysiwyg")
+        ).find((el) => this._docIdOf(el) === rootId);
+        if (editor) {
+          editor
+            .querySelectorAll(`[${INTERVAL_VIEW_ATTR}], [${INTERVAL_NONE_ATTR}]`)
+            .forEach((n) => {
+              const id = n.getAttribute("data-node-id") || "";
+              if (want.has(id)) return;
+              n.removeAttribute(INTERVAL_VIEW_ATTR);
+              n.removeAttribute(INTERVAL_NONE_ATTR);
+            });
+        }
+        for (const [blockId, text] of want) {
+          const nodes = document.querySelectorAll(
+            `.protyle-wysiwyg [data-node-id="${cssAttrValue(blockId)}"]`
+          );
+          nodes.forEach((n) => {
+            if (text) {
+              n.setAttribute(INTERVAL_VIEW_ATTR, text);
+              n.removeAttribute(INTERVAL_NONE_ATTR);
+            } else {
+              /* 显式标记「已计算、当前没有间隔」，用来压掉旧属性的兜底显示。
+                 不能写空 data-tt-interval：空值的 attr() 仍会占位，
+                 还会让内核 ::after 上的空格重新显形。 */
+              n.removeAttribute(INTERVAL_VIEW_ATTR);
+              n.setAttribute(INTERVAL_NONE_ATTR, "");
+            }
+          });
+        }
+      }
+      /* 兼容开关：极少数主题 / 片段仍在读旧块属性，用户可以手动打开。
+         默认关闭 —— 这段一旦开启，就把「派生值」重新写回同步文档，
+         两台设备离线期间看到不同邻条时仍会生成冲突副本。
+         除非明确知道自己需要它，否则不要打开。 */
+      if (!this._intervalAttrOn()) return;
+      /* 冲突副本只读：兼容开关只对正常文档生效。
+         副本里往往有比原文更全的记录，但它是待合并的临时文件；
+         再往里写 custom-*-interval，下一次同步只会把分歧继续放大。 */
+      const rootMeta = await this._docMetaOf(rootId);
+      if (rootMeta && rootMeta.conflict) return;
+      const aInterval = this._attr(LIFELOG_INTERVAL_KEY);
       const aDone = this._attr(TASK_DONE_KEY);
       const have = new Map();
       const haveDone = new Map();
@@ -18286,11 +18559,9 @@
       }
       for (const [blockId, text] of want) {
         const cur = have.get(blockId) || "";
-        /* 空串只用来「清掉旧值」；本来就空的不写，省一次请求 */
         if (text === "" ? !cur : cur === text) continue;
         try {
           const attrs = { [aInterval]: text };
-          /* 已完成的任务：把状态一起写回去，别让间隔同步把它抹掉 */
           if (haveDone.get(blockId)) attrs[aDone] = haveDone.get(blockId);
           await this._request("/api/attr/setBlockAttrs", {
             id: blockId,
@@ -18314,43 +18585,92 @@
         (async () => {
           const root = await this._rootIdOf(id);
           if (!root) return;
+          /* 文档没打开时没必要算：间隔是运行时视图，算完也没地方显示。
+             等它被打开时 _watchEditors 会再触发一次。 */
+          const open = Array.from(
+            document.querySelectorAll(".protyle-wysiwyg")
+          ).some((el) => this._docIdOf(el) === root);
+          if (!open) {
+            this._intervalViewCache.delete(root);
+            return;
+          }
           await this._serial(root, () => this._syncIntervalAttrs(root));
         })().catch((e) => console.warn(`${NAME}：同步间隔属性失败`, e));
       }, INTERVAL_SYNC_DELAY);
       this._intervalSyncTimers.set(id, timer);
     }
 
-    /* 开启间隔属性开关 / 切换时间计算模式 / 改动类型统计口径后，
-       把打过标的历史记录全部补一遍。
-       顺序跑（一篇同步完再下一篇），几百篇也只是几百个小查询，不压垮内核。 */
+    /* 把缓存里的间隔重贴到当前 DOM（不查库）。
+       思源在滚动加载、撤销重做、切换视图时会重建段落节点，
+       重建出来的节点上没有 data-tt-interval —— 表现就是角标闪一下没了。
+       这里只做「有缓存就贴」，开销是几次属性写入，可以放心频繁调用。 */
+    _paintIntervalFromCache(docId) {
+      if (!this._intervalBadgeOn() || !this._validId(docId)) return;
+      const want = this._intervalViewCache.get(docId);
+      if (!want || !want.size) return;
+      const editor = Array.from(
+        document.querySelectorAll(".protyle-wysiwyg")
+      ).find((el) => this._docIdOf(el) === docId);
+      if (!editor) return;
+      want.forEach((text, blockId) => {
+        const node = editor.querySelector(
+          `[data-node-id="${cssAttrValue(blockId)}"]`
+        );
+        if (!node) return;
+        if (text) {
+          if (node.getAttribute(INTERVAL_VIEW_ATTR) !== text) {
+            node.setAttribute(INTERVAL_VIEW_ATTR, text);
+          }
+          if (node.hasAttribute(INTERVAL_NONE_ATTR)) {
+            node.removeAttribute(INTERVAL_NONE_ATTR);
+          }
+        } else {
+          if (node.hasAttribute(INTERVAL_VIEW_ATTR)) {
+            node.removeAttribute(INTERVAL_VIEW_ATTR);
+          }
+          if (!node.hasAttribute(INTERVAL_NONE_ATTR)) {
+            node.setAttribute(INTERVAL_NONE_ATTR, "");
+          }
+        }
+      });
+    }
+
+    /* 重渲染后补贴（防抖）：MutationObserver 一次重排会来一大批节点，
+       合并成一次贴标签，避免每条都查一遍 DOM。 */
+    _scheduleIntervalPaint(docId) {
+      if (!this._validId(docId) || !this._intervalBadgeOn()) return;
+      if (!this._intervalViewCache.has(docId)) return;
+      const prev = this._intervalPaintTimers.get(docId);
+      if (prev) clearTimeout(prev);
+      const timer = setTimeout(() => {
+        this._intervalPaintTimers.delete(docId);
+        this._paintIntervalFromCache(docId);
+      }, 120);
+      this._intervalPaintTimers.set(docId, timer);
+    }
+
+    /* 切换时间计算模式 / 改动类型统计口径后，把已打开的文档重算一遍。
+       注意：这里不再扫描全库、也不再写任何块属性 —— 间隔是运行时视图，
+       只有「当前看得见的文档」需要重算；看不见的等打开时自然刷新。
+       顺序跑，避免同一篇文档被并发读写穿插。 */
     async _backfillIntervalAttrs() {
       if (this._intervalBackfilling) return;
       this._intervalBackfilling = true;
       try {
-        const aDate = this._attr("date");
-        let rows = [];
-        try {
-          /* 分页取全量文档列表：显式 LIMIT 的老写法虽然不被内核截断，
-             但会静默卡在 2000 篇；这里改成每页 1000 一直取到不满页。 */
-          rows = await this._sqlAll(
-            `SELECT DISTINCT b.root_id AS rid FROM blocks b ` +
-              `INNER JOIN attributes a ON b.id = a.block_id AND a.name = '${aDate}' ` +
-              `WHERE b.type = 'p' ORDER BY rid`,
-            1000
-          );
-        } catch (e) {
-          return;
-        }
-        const rids = rows.map((r) => r.rid).filter((x) => this._validId(x));
-        if (!rids.length) return;
-        showMessage(`${NAME}：正在为 ${rids.length} 篇文档补写记录属性…`);
+        /* 只重算当前打开的编辑器所属文档 */
+        const rids = new Set();
+        document
+          .querySelectorAll(".protyle-wysiwyg")
+          .forEach((editor) => {
+            const rid = this._docIdOf(editor);
+            if (this._validId(rid)) rids.add(rid);
+          });
         for (const rid of rids) {
-          /* 补写途中用户把开关关掉了就立刻收手 —— 别再往一个已经关掉的功能里写属性 */
-          if (!this._intervalAttrOn()) break;
+          if (!this._intervalBadgeOn() && !this._intervalAttrOn()) break;
           try {
             await this._serial(rid, () => this._syncIntervalAttrs(rid));
           } catch (e) {
-            console.warn(`${NAME}：补写记录属性失败`, e);
+            console.warn(`${NAME}：重算记录间隔失败`, e);
           }
         }
       } finally {
@@ -18390,8 +18710,10 @@
              还是 false，看不出来）；带显式 LIMIT 的单等值或 LIKE 才不被截。
              这条坑踩过一次就够了，写在这里免得下一个人再踩。 */
           rows = await this._sqlAll(
-            `SELECT a.block_id AS bid, a.name AS name, a.value AS value ` +
-              `FROM attributes a WHERE a.name LIKE 'custom-${this._attrPfx()}-%' ` +
+            `SELECT a.block_id AS bid, a.name AS name, a.value AS value, ` +
+              `b.root_id AS rid ` +
+              `FROM attributes a INNER JOIN blocks b ON b.id = a.block_id ` +
+              `WHERE a.name LIKE 'custom-${this._attrPfx()}-%' ` +
               `ORDER BY a.block_id`
           );
         } catch (e) {
@@ -18399,14 +18721,28 @@
         }
         if (!rows.length) return;
         const byBlock = new Map();
+        const blockRoot = new Map();
         for (const row of rows) {
           if (!byBlock.has(row.bid)) byBlock.set(row.bid, {});
           byBlock.get(row.bid)[row.name] = String(
             row.value == null ? "" : row.value
           );
+          if (row.rid) blockRoot.set(row.bid, row.rid);
         }
+        /* 同一个文档只判一次「是不是冲突副本」，不逐块发请求。 */
+        const rootConflict = new Map();
         let fixed = 0;
         for (const [bid, attrs] of byBlock) {
+          /* 冲突副本只读：全库扫描会路过副本里的块，不能顺手把它们的
+             updated / created 改写掉 —— 副本是待合并的临时文件，
+             任何写入都会在下次同步时继续放大分歧。 */
+          const rootId = blockRoot.get(bid) || "";
+          if (!rootId) continue;
+          if (!rootConflict.has(rootId)) {
+            const rootMeta = await this._docMetaOf(rootId);
+            rootConflict.set(rootId, !!(rootMeta && rootMeta.conflict));
+          }
+          if (rootConflict.get(rootId)) continue;
           const target = {};
           /* updated → 这条记录自身的发生时刻（文档日期 + 记录时间）。
              日期 / 时间取这一块**已有**的属性（它们已经同步过去了，两端一致），
@@ -18649,13 +18985,32 @@
       );
       /* 没有间隔角标的记录行，::after 上没有任何要显示的内容（内核只塞了
          一个空格），直接关掉最干净：既不会因为那枚空格多出半个行高，
-         也不受主题给 ::after 加的描边影响。带角标的行必须留着。 */
+         也不受主题给 ::after 加的描边影响。带角标的行必须留着。
+         注意：data-tt-nointerval 表示「已经算过、当前没有间隔」，
+         它的 ::after 同样应该隐藏；旧属性兜底的选择器在
+         _ensureIntervalStyle 里另外排除了这个标记，两者不要混用。
+         历史 custom-*-interval 只在兼容开关打开时才算「有角标」：
+         默认关闭时这些旧值已经过期，继续给它们留 ::after 只会多出空位。 */
       const intervalAttr = this._attr(LIFELOG_INTERVAL_KEY);
+      const legacyOn = this._intervalAttrOn();
+      /* 两组选择器分别处理两种「没有运行时值」的情况：
+         ① 明确算过、当前没有间隔（data-tt-nointerval）：无论旧属性在不在，
+            都必须隐藏 —— 旧属性可能是过期的，不能让它借 ::after 重新露出来；
+         ② 还没算过（既没有 data-tt-interval 也没有 data-tt-nointerval）：
+            兼容关闭时一律隐藏；兼容打开时，只有旧属性也不存在才隐藏。 */
+      const hideNoInterval = stateAll.map(
+        (s) =>
+          `${s}:not([${INTERVAL_VIEW_ATTR}])[${INTERVAL_NONE_ATTR}]::after`
+      );
+      const hideUncomputed = stateAll.map(
+        (s) =>
+          `${s}:not([${INTERVAL_VIEW_ATTR}]):not([${INTERVAL_NONE_ATTR}])${
+            legacyOn ? `:not([${intervalAttr}])` : ""
+          }::after`
+      );
       rules.push(
         [
-          `${stateAll
-            .map((s) => `${s}:not([${intervalAttr}])::after`)
-            .join(",\n")} {`,
+          `${[...hideNoInterval, ...hideUncomputed].join(",\n")} {`,
           `  display: none !important;`,
           `}`,
         ].join("\n")
@@ -18757,14 +19112,22 @@
        实现全程纯 CSS（::after + attr(属性名)）：浏览器只做 paint。
        反例：如果改成 JS 给每个块插一个角标元素，就是每条记录一次 DOM 写 + 一次重排，
        几百条记录就够卡了，而且文档每次重渲染都得重插一遍 —— 所以不这么做。
-       属性名跟着「属性名前缀」设置走，因此每次重建样式表，而不是写死在 index.css。
+       值优先取运行时挂上的 data-tt-interval（由 _syncIntervalAttrs 现算），
+       不再依赖块属性 —— 所以间隔不会随文档同步，也就不会成为冲突源。
+       旧版本写下的 custom-<前缀>-interval 仍作为兜底：主题 / 代码片段若还在读它，
+       打开文档时照样能看到值（但它只读，不再更新）。
 
-       依赖：_intervalAttrOn()（有属性才有值可显示） + _intervalBadgeOn()（用户开关）。
-       任一为否就把整段样式撤掉；已写入的属性不动，数据不丢。 */
+       依赖：_intervalBadgeOn()（用户开关）。关掉就把整段样式撤掉；
+       已写入的旧属性不动，数据不丢。 */
     _ensureIntervalStyle() {
       if (typeof document === "undefined" || !document.head) return;
       let el = document.getElementById(INTERVAL_STYLE_ID);
-      if (!(this._intervalAttrOn() && this._intervalBadgeOn())) {
+      /* 显示与兼容开关是「或」的关系：
+         · 只要有一项要显示间隔，就得保留这段样式；
+         · 两项都关才整段撤掉（不留任何 ::after 改动）。
+         早先只认「间隔显示」，导致关掉角标、打开旧属性兼容时，
+         属性照写但样式没了 —— 用户会以为兼容开关失效。 */
+      if (!this._intervalBadgeOn() && !this._intervalAttrOn()) {
         if (el && el.parentNode) el.parentNode.removeChild(el);
         return;
       }
@@ -18775,6 +19138,27 @@
       }
       const attr = this._attr(LIFELOG_INTERVAL_KEY);
       const typeAttr = this._attr("type");
+      /* 旧属性兜底只在兼容开关打开时输出。默认配置下历史
+         custom-*-interval 仍留在文档里，但那是过期的派生值；
+         继续参与显示会在增删条目后露出错误的旧数字。 */
+      const legacyOn = this._intervalAttrOn();
+      const legacySel = `[${attr}]:not([${INTERVAL_VIEW_ATTR}]):not([${INTERVAL_NONE_ATTR}])`;
+      const viewSel = [
+        `.protyle-wysiwyg div[${INTERVAL_VIEW_ATTR}]`,
+        `.protyle-wysiwyg div.li[${INTERVAL_VIEW_ATTR}]`,
+      ];
+      const legacySelList = legacyOn
+        ? [
+            `.protyle-wysiwyg div${legacySel}`,
+            `.protyle-wysiwyg div.li${legacySel}`,
+          ]
+        : [];
+      /* 选择器列表 → 一条完整规则。空列表直接返回空数组，
+         关掉兼容时旧属性规则整段消失。 */
+      const cssRule = (selectors, decls) =>
+        selectors.length
+          ? [`${selectors.join(",\n")} {`, ...decls, `}`]
+          : [];
       /* 「不是记录行」= 没有类型属性、也不是刚输入时的 .tt-hit。 */
       const notRecord = `:not([${typeAttr}]):not(.tt-hit)`;
       el.textContent = [
@@ -18799,47 +19183,60 @@
            一定是它的**直接子** div[contenteditable=true]（已用
            /api/block/getBlockDOM 核过真实 DOM），所以这一条就够，
            不必再区分 .p / .li / .sb 的嵌套差异。 */
-        `.protyle-wysiwyg div[${attr}] > div[contenteditable="true"],`,
-        `.protyle-wysiwyg div.li[${attr}] > div[contenteditable="true"] {`,
-        `  display: inline;`,
-        `}`,
+        ...cssRule(
+          [...viewSel, ...legacySelList].map(
+            (s) => `${s} > div[contenteditable="true"]`
+          ),
+          [`  display: inline;`]
+        ),
         /* ② 间隔角标：取属性值当文本，跟着行内正文走。
            ::after 必须留在**带属性的那个块**上 —— attr() 读的是伪元素宿主自己
            的属性，挂到正文那层就读不到值了（正文元素上没有这个属性）。
            靠 ① 把正文变成行内盒，这个 ::after 才落到文字末尾。
            列表项形态并列一条：内核 .li::before 已被项目符号/折叠线占用，
            同类伪元素规则容易互相压，抬一档特异性更稳。 */
-        `.protyle-wysiwyg div[${attr}]::after,`,
-        `.protyle-wysiwyg div.li[${attr}]::after {`,
-        `  content: attr(${attr});`,
-        `  white-space: nowrap;`, // 值再长也保持单行，不会从「27分」中间断开
-        `  pointer-events: none;`, // 鼠标事件穿透到块本体，少一点命中计算
-        `  margin-left: 8px;`,
-        `  font-size: 12px;`,
-        `  color: var(--b3-theme-on-surface-light);`, // 用实色，省掉一层 alpha 合成
-        /* ★★★ 收编内核「悬停/选中高亮框」规则的四个属性 ★★★
-           内核有 .protyle-wysiwyg--hl::after / --select::after / --select-mode::after
-           （特异性 0,1,1，语义：鼠标移到块把手 / 选中块时给 ::after 打底色），
-           声明了 position:absolute / left:0 / top:0 / width:100% / height:100% +
-           主色浅底。本规则特异性更高，凡我方声明过的属性一律压过；但若只声明
-           content 系，这四个值就会穿透进来 —— position:absolute 把 ::after 拽出
-           行内流，left/top:0 钉到块左上角，width/height:100% 撑成整块大小的箱子
-           （块本身 position:relative），于是悬停瞬间出现一张绿色圆角卡片。
-           显式收编这四值即可；只作用于本片段自己的伪元素，无副作用。 */
-        `  position: static !important;`,
-        `  width: auto !important;`,
-        `  height: auto !important;`,
-        `  background-color: transparent !important;`,
-        `}`,
+        ...cssRule(
+          viewSel.map((s) => `${s}::after`),
+          [`  content: attr(${INTERVAL_VIEW_ATTR});`]
+        ),
+        /* 旧块属性的兜底：只在兼容开关打开、且没有运行时值 / 无间隔标记时生效。 */
+        ...cssRule(
+          legacySelList.map((s) => `${s}::after`),
+          [`  content: attr(${attr});`]
+        ),
+        /* 两条 ::after 共用的盒模型 / 配色（分开写是因为 content 不同） */
+        ...cssRule(
+          [...viewSel, ...legacySelList].map((s) => `${s}::after`),
+          [
+            `  white-space: nowrap;`, // 值再长也保持单行，不会从「27分」中间断开
+            `  pointer-events: none;`, // 鼠标事件穿透到块本体，少一点命中计算
+            `  margin-left: 8px;`,
+            `  font-size: 12px;`,
+            `  color: var(--b3-theme-on-surface-light);`, // 用实色，省掉一层 alpha 合成
+            /* ★★★ 收编内核「悬停/选中高亮框」规则的四个属性 ★★★
+               内核有 .protyle-wysiwyg--hl::after / --select::after / --select-mode::after
+               （特异性 0,1,1，语义：鼠标移到块把手 / 选中块时给 ::after 打底色），
+               声明了 position:absolute / left:0 / top:0 / width:100% / height:100% +
+               主色浅底。本规则特异性更高，凡我方声明过的属性一律压过；但若只声明
+               content 系，这四个值就会穿透进来 —— position:absolute 把 ::after 拽出
+               行内流，left/top:0 钉到块左上角，width/height:100% 撑成整块大小的箱子
+               （块本身 position:relative），于是悬停瞬间出现一张绿色圆角卡片。
+               显式收编这四值即可；只作用于本片段自己的伪元素，无副作用。 */
+            `  position: static !important;`,
+            `  width: auto !important;`,
+            `  height: auto !important;`,
+            `  background-color: transparent !important;`,
+          ]
+        ),
         /* ④ 角标占走 ::after 槽后，非记录行的块悬停就没有内核高亮底色了，补回来。
            记录行要跳过，且**不能只认 .tt-hit**：那个类只在「刚输入、属性还没入库」
            的那一小段时间挂着，刷新后记录行靠的是类型属性，身上并没有 .tt-hit。
            漏掉属性这一条，记录行悬停就会被这里的主色底盖住 —— 明明 _ensureMarkStyle
            已经按类型色算好了更淡的一档，却看不到，反馈也跟类型色对不上。
            所以按「有没有记录类型属性」来排除，两条路都盖住。 */
-        `.protyle-wysiwyg div[${attr}]${notRecord}.protyle-wysiwyg--hl,`,
-        `.protyle-wysiwyg div[${attr}]${notRecord}.protyle-wysiwyg--select,`,
-        `.protyle-wysiwyg div[${attr}]${notRecord}.protyle-wysiwyg--select-mode {`,
+        `.protyle-wysiwyg div[${INTERVAL_VIEW_ATTR}]${notRecord}.protyle-wysiwyg--hl,`,
+        `.protyle-wysiwyg div[${INTERVAL_VIEW_ATTR}]${notRecord}.protyle-wysiwyg--select,`,
+        `.protyle-wysiwyg div[${INTERVAL_VIEW_ATTR}]${notRecord}.protyle-wysiwyg--select-mode {`,
         `  background-color: var(--b3-theme-primary-lightest) !important;`,
         `  border-radius: var(--b3-border-radius);`,
         `}`,
@@ -18944,6 +19341,11 @@
         if (!editor || this._boundEditors.has(editor)) return;
         this._boundEditors.add(editor);
 
+        /* 文档刚打开：先按「当前内容」算一次间隔，把 data-tt-interval 挂上。
+           这是运行时视图，不写库；后续输入 / 增删会由下面的防抖再触发。 */
+        const openDocId = this._docIdOf(editor);
+        if (this._validId(openDocId)) this._scheduleIntervalSync(openDocId);
+
         editor.querySelectorAll('[data-type="NodeParagraph"]').forEach((p) => {
           /* 先同步过一遍，让首帧就接近终态：
              文本已经不符合记录格式的段落立即压掉（它身上可能还留着块属性，
@@ -19014,6 +19416,9 @@
              用户很可能是「敲完一行立刻回车」，回车带来的新变动会冲掉上一批，
              那一行就再也等不到上色。 */
           targets.forEach((p) => this._typingParas.add(p));
+          /* 思源重渲染会重建段落节点、把 data-tt-interval 冲掉：
+             这里顺手用缓存补贴一次（不查库），角标就不会闪一下没了。 */
+          this._scheduleIntervalPaint(this._docIdOf(editor));
 
           /* 上色和落库都等停手再做：敲「12:27 学习：」这种半截内容时类型可能
              还没敲全，这会儿上色会先给一个兜底色、敲全了再变，看着就是跳一下。
