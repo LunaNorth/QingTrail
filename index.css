@@ -2818,6 +2818,11 @@
 /* ---- 类型选择弹层 + 输入弹窗 ---- */
 
 /* ========== LifeLog 类型选择面板 ========== */
+/* 面板有两套样式：
+   1. 默认的「仅用过的类型」档 → 旧版扁平芯片样式（见本节末尾 .is-flat 覆盖）；
+   2. 「仅配置类型 / 全部类型」档 → 下面这套「分组标题 + 芯片流」的纵向结构。
+      面板本身不滚动：标题与「取消」固定，只有中间的列表区滚动，
+      类型多起来（预设 15 个 + 自己新增）时也找得到底部的取消按钮。 */
 .north-lifelog-pick-overlay {
     position: absolute;
     inset: 0;
@@ -2834,43 +2839,129 @@
 }
 .north-lifelog-pick-panel {
     position: relative;
+    display: flex;
+    flex-direction: column;
     background: var(--b3-theme-surface);
     border-radius: 14px;
-    padding: 20px 16px 14px;
-    width: calc(100% - 48px);
+    padding: 16px 14px 12px;
+    width: calc(100% - 24px);
     max-width: 340px;
-    max-height: 60vh;
-    overflow-y: auto;
+    max-height: 68vh;
+    overflow: hidden;
     box-shadow: 0 12px 40px rgba(0,0,0,0.25);
     z-index: 1;
 }
 .north-lifelog-pick-title {
+    flex: none;
     font-size: 15px;
     font-weight: 600;
     color: var(--b3-theme-on-background);
-    margin-bottom: 14px;
+    margin: 0 2px 12px;
 }
 .north-lifelog-pick-types {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding-right: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+/* 滚动条收成一条细线：这里要留滚动条（类型多时它是「下面还有」的提示），
+   但默认那根带上下箭头的灰色粗条太抢眼。
+   注意别同时写标准属性 scrollbar-width —— Chromium 一旦看到它，就会忽略下面的 webkit 伪元素。 */
+.north-lifelog-pick-types::-webkit-scrollbar { width: 5px; }
+.north-lifelog-pick-types::-webkit-scrollbar-track { background: transparent; }
+.north-lifelog-pick-types::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--b3-theme-on-surface) 22%, transparent);
+    border-radius: 999px;
+}
+.north-lifelog-pick-types::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--b3-theme-on-surface) 36%, transparent);
+}
+.north-lifelog-pick-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+/* 段与段之间的分隔线：最后一段（记录补充段）也有，表示它和配置段不是一类 */
+.north-lifelog-pick-group + .north-lifelog-pick-group {
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+}
+.north-lifelog-pick-group-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    color: var(--b3-theme-on-surface-light);
+    cursor: default;
+    user-select: none;
+}
+.north-lifelog-pick-group-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.north-lifelog-pick-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 16px;
+    gap: 6px;
 }
 .north-lifelog-pick-type-chip {
-    padding: 6px 14px;
-    border: none;
-    border-radius: 6px;
-    font-size: 13px;
+    padding: 4px 11px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.5;
     font-family: inherit;
     cursor: pointer;
-    background: color-mix(in srgb, var(--b3-theme-surface-lighter) 50%, transparent);
+    background: color-mix(in srgb, var(--b3-theme-surface-lighter) 60%, transparent);
     color: var(--b3-theme-on-surface);
-    transition: background 0.15s, color 0.15s;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.12s;
 }
 .north-lifelog-pick-type-chip[style] {
-    background: color-mix(in srgb, currentColor 10%, transparent);
+    background: color-mix(in srgb, currentColor 11%, transparent);
+    border-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+.north-lifelog-pick-type-chip:hover {
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    transform: translateY(-1px);
+}
+.north-lifelog-pick-type-chip:active {
+    transform: translateY(0) scale(0.97);
+}
+.north-lifelog-pick-type-chip:focus-visible {
+    outline: 2px solid var(--b3-theme-primary);
+    outline-offset: 1px;
+}
+/* 补充段（只在记录里出现过、还没进类型管理）：空心圆点 + 虚线边框提示「未配置」 */
+.north-lifelog-pick-group.is-extra .north-lifelog-pick-group-dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px currentColor;
+    opacity: 0.65;
+}
+.north-lifelog-pick-group.is-extra .north-lifelog-pick-type-chip {
+    background: transparent;
+    border-style: dashed;
+    border-color: color-mix(in srgb, currentColor 42%, transparent);
+}
+.north-lifelog-pick-group.is-extra .north-lifelog-pick-type-chip:hover {
+    background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .north-lifelog-pick-close {
+    flex: none;
     display: block;
     width: 100%;
     padding: 8px 0;
@@ -2881,9 +2972,66 @@
     font-size: 13px;
     font-family: inherit;
     cursor: pointer;
+    transition: background 0.15s, color 0.15s;
 }
 .north-lifelog-pick-close:hover {
     background: var(--b3-list-hover);
+    color: var(--b3-theme-on-background);
+}
+.north-lifelog-pick-close:focus-visible {
+    outline: 2px solid var(--b3-theme-primary);
+    outline-offset: 1px;
+}
+
+/* ========== 「仅用过的类型」档（默认）：还原修改前的旧版扁平样式 ==========
+   旧版就是这一屏：标题 + 一排圆角 6px 的芯片 + 取消，没有分组标题，
+   类型多了整块面板一起滚动。下面这些规则只在 .is-flat 时生效，
+   不影响「仅配置类型 / 全部类型」的分组新样式。 */
+.north-lifelog-pick-panel.is-flat {
+    display: block;
+    padding: 20px 16px 14px;
+    width: calc(100% - 48px);
+    max-height: 60vh;
+    overflow-y: auto;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-title {
+    margin: 0 0 14px;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-types {
+    flex: none;
+    min-height: auto;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-right: 0;
+    overflow: visible;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-type-chip {
+    padding: 6px 14px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: normal;
+    background: color-mix(in srgb, var(--b3-theme-surface-lighter) 50%, transparent);
+    color: var(--b3-theme-on-surface);
+    max-width: none;
+    overflow-wrap: normal;
+    transition: background 0.15s, color 0.15s;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-type-chip[style] {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-color: transparent;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-type-chip:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    transform: none;
+}
+.north-lifelog-pick-panel.is-flat .north-lifelog-pick-type-chip:active {
+    transform: none;
 }
 
 /* ========== LifeLog 输入弹窗 ========== */
@@ -10031,6 +10179,2406 @@ textarea.north-caltab-edit-input {
   }
   .north-caltab-board-headctl {
     gap: 6px;
+  }
+}
+
+/* ============================================================
+   图谱视图 v2：月 → 日期 → 分组 / 类型 → 记录
+   ------------------------------------------------------------
+   这一段追加在旧图谱样式之后，用来覆盖旧的「月 → 分组 → 类型」布局。
+   结构仍是纯 CSS 分层，不引入 SVG 坐标计算：日期节点可以一整块点击，
+   展开后的分组 / 类型继续复用下方连线；记录节点仍保留原来的
+   data-cal-id，所以点击跳原文、右键修改、任务打勾都不受影响。
+   ============================================================ */
+.north-caltab-map {
+  padding: 0 2px 28px;
+}
+
+/* —— 图谱自己的筛选条 ——
+   两行横向滚动的胶囊：日期（全月 / 某一天）与类型（全部 / 多选）。
+   日期和类型都是单选 / 多选即时重绘，不弹浮层，窄窗口也不会挡住画布。 */
+.north-caltab-map-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 5px 10px;
+  margin: 0 0 11px;
+  padding: 10px 12px 8px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 72%, transparent);
+  border-radius: 12px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 42%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-filterrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.north-caltab-map-filterlabel {
+  flex: 0 0 28px;
+  font-size: 11px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-chiplist {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 1px 1px 3px;
+  scrollbar-width: thin;
+}
+.north-caltab-map-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 72%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.north-caltab-map-chip:hover {
+  color: var(--b3-theme-on-background);
+  border-color: var(--b3-border-color);
+}
+.north-caltab-map-chip.on {
+  color: var(--b3-theme-primary);
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 10%,
+    var(--b3-theme-background)
+  );
+  font-weight: 500;
+}
+.north-caltab-map-chip em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-chip.on em {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 72%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-chipdot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tt-c, var(--b3-theme-primary));
+}
+.north-caltab-map-typechip.on {
+  color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 80%,
+    var(--b3-theme-on-background)
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 38%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 10%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-clear {
+  flex: 0 0 auto;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.north-caltab-map-clear:hover {
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 7%, transparent);
+}
+
+/* —— 画布顶部提示 —— */
+.north-caltab-map-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 2px 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 左侧月份根节点 —— */
+.north-caltab-map-rootcol {
+  gap: 9px;
+  padding: 0 30px 0 0;
+}
+.north-caltab-map-root {
+  min-width: 164px;
+  padding: 16px 18px 15px;
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 24%, transparent);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--b3-theme-primary) 10%, var(--b3-theme-background)),
+    color-mix(in srgb, var(--b3-theme-primary) 3%, var(--b3-theme-background))
+  );
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+.north-caltab-map-rootyear {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+}
+.north-caltab-map-rootmonth {
+  font-size: 29px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.north-caltab-map-rootmeta {
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.north-caltab-map-legend {
+  padding-left: 4px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* —— 右侧日期主干 —— */
+.north-caltab-map-canvas {
+  align-items: flex-start;
+  padding: 2px 2px 10px;
+}
+.north-caltab-map-branches {
+  min-width: 220px;
+  gap: 10px;
+  padding-left: 26px;
+}
+.north-caltab-map-branches::before {
+  top: 22px;
+  bottom: 26px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 13%,
+    var(--b3-border-color)
+  );
+}
+
+/* 日期节点：编号 + 星期、条数 / 时长、前三个类型摘要、一条体量刻度。
+   节点宽度按标签页自适应，最多 620px，右侧不再留下大片空白。 */
+.north-caltab-map-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 620px;
+  min-width: 0;
+}
+.north-caltab-map-day::before {
+  content: "";
+  position: absolute;
+  left: -26px;
+  top: 24px;
+  width: 26px;
+  height: var(--tt-w, 1.5px);
+  max-height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 34%, transparent);
+}
+.north-caltab-map-daynode {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 11px 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 78%, transparent);
+  border-radius: 12px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 48%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.north-caltab-map-daynode:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, var(--b3-border-color));
+  background: color-mix(in srgb, var(--b3-theme-primary) 3%, var(--b3-theme-background));
+}
+.north-caltab-map-day.open > .north-caltab-map-daynode {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 32%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 5%, var(--b3-theme-background));
+  box-shadow: 0 2px 7px color-mix(in srgb, var(--b3-theme-primary) 7%, transparent);
+}
+.north-caltab-map-daydate {
+  display: flex;
+  flex: 0 0 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  align-self: stretch;
+  padding-right: 11px;
+  border-right: 1px solid color-mix(in srgb, var(--b3-border-color) 72%, transparent);
+}
+.north-caltab-map-daynum {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--b3-theme-on-background);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-dayweek {
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-daymain {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.north-caltab-map-daymeta {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-daymeta b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-daytags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  min-height: 16px;
+}
+.north-caltab-map-daytag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 108px;
+  overflow: hidden;
+  color: var(--b3-theme-on-surface);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.north-caltab-map-daytag i {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.north-caltab-map-daytag em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-daymore {
+  font-size: 10px;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-daymeter {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: 3px;
+  margin-top: 1px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+}
+.north-caltab-map-daymeter i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 58%, transparent);
+}
+.north-caltab-map-chev {
+  flex: 0 0 auto;
+  color: var(--b3-theme-on-surface-light);
+  opacity: 0.7;
+  transition: transform 0.15s, opacity 0.15s;
+}
+.north-caltab-map-daynode:hover .north-caltab-map-chev,
+.north-caltab-map-typenode:hover .north-caltab-map-chev {
+  opacity: 1;
+}
+.north-caltab-map-day.open > .north-caltab-map-daynode .north-caltab-map-chev,
+.north-caltab-map-type.open > .north-caltab-map-typenode .north-caltab-map-chev {
+  transform: rotate(90deg);
+  color: var(--b3-theme-primary);
+  opacity: 1;
+}
+
+/* 日期展开后的内容区：左侧一条淡竖线当「当天」支干 */
+.north-caltab-map-daybody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: calc(100% - 23px);
+  max-width: 100%;
+  margin: 8px 0 3px 23px;
+  padding-left: 20px;
+  border-left: 1px solid color-mix(
+    in srgb,
+    var(--b3-theme-primary) 16%,
+    var(--b3-border-color)
+  );
+  box-sizing: border-box;
+}
+
+/* 分组节点：只有「多类型」或「组名 ≠ 类型名」时才出现；
+   与日期支干、类型支线的连线全部用伪元素，窗口缩放不会错位。 */
+.north-caltab-map-daybody .north-caltab-map-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.north-caltab-map-daybody .north-caltab-map-group::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 15px;
+  width: 20px;
+  height: var(--tt-w, 1.5px);
+  max-height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 62%, transparent);
+}
+.north-caltab-map-groupnode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 250px;
+  padding: 4px 9px 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 30%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tt-g, var(--b3-theme-surface)) 8%, var(--b3-theme-background));
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-groupnode::before {
+  display: none;
+}
+.north-caltab-map-groupdot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--tt-g, var(--b3-theme-primary));
+}
+.north-caltab-map-groupname {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.north-caltab-map-groupcount {
+  font-size: 11px;
+}
+.north-caltab-map-daybody .north-caltab-map-types {
+  gap: 7px;
+  margin: 6px 0 0 12px;
+  padding-left: 18px;
+}
+.north-caltab-map-daybody .north-caltab-map-types::before {
+  top: 2px;
+  bottom: 15px;
+  background: color-mix(in srgb, var(--tt-g, var(--b3-border-color)) 28%, transparent);
+}
+.north-caltab-map-daybody .north-caltab-map-types .north-caltab-map-type::before {
+  left: -18px;
+  top: 15px;
+  width: 18px;
+  height: 1px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 42%, transparent);
+}
+
+/* 被拍平的单类型分支：直接挂在日期支干上，连线从支干伸出来 */
+.north-caltab-map-daybody > .north-caltab-map-type {
+  position: relative;
+}
+.north-caltab-map-daybody > .north-caltab-map-type::before {
+  left: -20px;
+  top: 15px;
+  width: 20px;
+  height: var(--tt-w, 1px);
+  max-height: 4px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 52%, transparent);
+}
+
+/* 类型节点：胶囊可点击，右侧依次是条数、时长与折叠箭头 */
+.north-caltab-map-typenode {
+  height: 30px;
+  max-width: min(100%, 320px);
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 5%, var(--b3-theme-background));
+  box-sizing: border-box;
+}
+.north-caltab-map-typenode:hover {
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 10%, var(--b3-theme-background));
+}
+.north-caltab-map-type.open > .north-caltab-map-typenode {
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-surface)) 12%, var(--b3-theme-background));
+}
+.north-caltab-map-typename {
+  font-size: 12.5px;
+}
+.north-caltab-map-duration {
+  flex: 0 0 auto;
+  color: var(--b3-theme-on-surface-light);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.north-caltab-map-daytag + .north-caltab-map-duration {
+  margin-left: 0;
+}
+
+/* 记录节点：按时间正序排在类型下方，保留原有点击 / 右键目标 */
+.north-caltab-map-records {
+  gap: 1px;
+  margin: 5px 0 2px 13px;
+  padding-left: 14px;
+  border-left-color: color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 28%, transparent);
+}
+.north-caltab-map-record {
+  max-width: min(560px, 100%);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.north-caltab-map-recordtime {
+  min-width: 36px;
+  font-size: 11.5px;
+}
+.north-caltab-map-recordtext {
+  line-height: 1.55;
+}
+
+/* 空态：筛选条下方留出干净的说明区 */
+.north-caltab-map-empty {
+  margin-top: 4px;
+  border-color: color-mix(in srgb, var(--b3-border-color) 62%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-surface) 24%, transparent);
+}
+
+@media (max-width: 720px) {
+  .north-caltab-map-rootcol {
+    padding-right: 18px;
+  }
+  .north-caltab-map-branches {
+    padding-left: 18px;
+  }
+  .north-caltab-map-day::before {
+    left: -18px;
+    width: 18px;
+  }
+  .north-caltab-map-filters {
+    padding: 8px 9px 6px;
+  }
+  .north-caltab-map-daybody {
+    width: calc(100% - 16px);
+    margin-left: 16px;
+    padding-left: 16px;
+  }
+  .north-caltab-map-daybody .north-caltab-map-group::before,
+  .north-caltab-map-daybody > .north-caltab-map-type::before {
+    left: -16px;
+    width: 16px;
+  }
+}
+
+/* ============================================================
+   图谱视图 · 模式切换与记录节点
+   ------------------------------------------------------------
+   · 按时间：日期 → 当天的记录节点，按 HH:mm 由早到晚；
+   · 按类型：日期 → 分组 / 类型 → 记录节点，先看汇总再看明细。
+   两种模式共用 .north-caltab-map-leaf 这一种彩色节点卡片，
+   父子排布与连线见文件末尾的「图谱视图 v4」。
+   ============================================================ */
+
+/* —— 模式切换：按时间 / 按类型 —— */
+.north-caltab-map-modes {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--b3-theme-on-surface) 7%, transparent);
+}
+.north-caltab-map-mode {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.north-caltab-map-mode:hover {
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-mode.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 10%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+
+/* —— 记录叶子：一颗带类型色的圆角节点 ——
+   时间是等宽数字、类型是小色签、正文单行省略（完整内容在 data-tip 里）。
+   宽度随内容收缩，短句是一颗小胶囊，长句用省略号收住。 */
+.north-caltab-map-leaf {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(480px, 100%);
+  min-width: 0;
+  padding: 5px 10px 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--tt-c, var(--b3-border-color)) 30%, transparent);
+  border-radius: 9px;
+  background: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-surface)) 7%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.north-caltab-map-leaf:hover {
+  border-color: color-mix(in srgb, var(--tt-c, var(--b3-theme-primary)) 54%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-surface)) 13%,
+    var(--b3-theme-background)
+  );
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--tt-c, var(--b3-theme-primary)) 11%, transparent);
+}
+.north-caltab-map-leaftime {
+  flex: 0 0 auto;
+  color: var(--b3-theme-on-surface-light);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.north-caltab-map-leaftype {
+  flex: 0 0 auto;
+  max-width: 96px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tt-c, var(--b3-theme-primary)) 12%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 70%,
+    var(--b3-theme-on-background)
+  );
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.55;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.north-caltab-map-leaftext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.55;
+}
+.north-caltab-map-leaf.is-done .north-caltab-map-leaftext {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.north-caltab-map-leaf .north-caltab-donebadge {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+@media (max-width: 720px) {
+  .north-caltab-map-mode {
+    padding: 0 8px;
+  }
+}
+
+/* ============================================================
+   前置习惯关系图 · 国策树版（自上而下）
+   ------------------------------------------------------------
+   与 index.js 的新分层对应：第 0 层根节点在最上面，有前置的习惯
+   在下一层；同层横排，层与层之间留 58px 走线空档，跨层连线就近走
+   不穿卡片的竖向通道，被挡住时才退到最右侧走廊。卡片尺寸、颜色与
+   三态都沿用原规则，这里只补版式层面的居中、留白与层级观感。
+   ============================================================ */
+.north-caltab-chain-canvas {
+  padding: 4px 2px 6px;
+  /* 连线下垫一层极淡的竖向渐变：从根层到末层逐渐变浅，
+     给「由上往下推进」一个不抢眼的纵深，状态色与卡片底色都不受影响。 */
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--b3-theme-primary) 4%, transparent) 0,
+    transparent 46%,
+    transparent 100%
+  );
+  border-radius: 10px;
+}
+/* 树比容器窄时居中；比容器宽时 auto 外边距归零，仍从左侧开始横向滚动 */
+.north-caltab-chain-stage {
+  margin: 0 auto;
+}
+
+/* ============================================================
+   图谱视图 v4：真正的父子节点思维导图
+   ------------------------------------------------------------
+   结构：月份根节点 → 日期节点 →（按时间）记录节点
+                              →（按类型）分组 / 类型节点 → 记录节点
+   每一级的子节点都长在父节点的**右侧**，一颗节点一张卡片，绝不再把
+   记录当成父节点下面的一列文字。
+
+   连线全部由伪元素画，窗口缩放不会错位：
+     · .north-caltab-map-kids::before        父节点右缘 → 子节点区的主干
+     · .north-caltab-map-branch::before      竖主干（只连第一颗到最后一颗）
+     · .north-caltab-map-branch::after       竖主干 → 这一颗子节点左缘
+   高度自适应的关键在 .north-caltab-map-branch：展开后的类型节点、日期
+   节点会很高，但它的接入点永远是自己的垂直中点，主干也从子节点的中点
+   起止。父节点则用 align-items:center 对着整叠子节点居中，读起来就是
+   参考图那种「左边一颗父节点，右边一排彩色子节点」。
+   ============================================================ */
+
+/* —— 画布：根列固定在左，右侧整棵树可横向滚动 —— */
+.north-caltab-map-canvas {
+  align-items: center;
+  padding: 4px 2px 46px;
+}
+.north-caltab-map-rootcol {
+  position: sticky;
+  left: 0;
+  flex: 0 0 188px;
+  width: 188px;
+  gap: 0;
+  padding: 0;
+}
+.north-caltab-map-root {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+/* 说明文字挂在根卡片下方但不占布局高度，根卡片才能与整棵树垂直居中，
+   父节点连线也正好从卡片右侧中点出发。 */
+.north-caltab-map-legend {
+  position: absolute;
+  left: 4px;
+  top: 100%;
+  width: 100%;
+  margin-top: 8px;
+  padding-left: 0;
+  box-sizing: border-box;
+  white-space: normal;
+}
+
+/* —— 子节点区：一列向右展开的节点，左侧留出主干与短横线的位置 —— */
+.north-caltab-map-kids {
+  --map-line: color-mix(in srgb, var(--b3-theme-primary) 34%, transparent);
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  margin-left: 20px;
+  padding-left: 18px;
+  box-sizing: border-box;
+}
+/* 父节点右缘到竖主干的那一截横线：长度 = 子节点区的左外边距 */
+.north-caltab-map-kids::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  width: 20px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 1px;
+  background: var(--map-line);
+}
+.north-caltab-map-daykids {
+  --map-line: color-mix(in srgb, var(--b3-theme-primary) 34%, transparent);
+}
+.north-caltab-map-daychildren {
+  --map-line: color-mix(in srgb, var(--b3-theme-primary) 36%, transparent);
+}
+.north-caltab-map-typekids {
+  --map-line: color-mix(in srgb, var(--tt-g, var(--b3-theme-primary)) 44%, transparent);
+}
+.north-caltab-map-reckids {
+  --map-line: color-mix(in srgb, var(--tt-c, var(--b3-theme-primary)) 46%, transparent);
+}
+
+/* —— 每一颗子节点的连线外壳 —— */
+.north-caltab-map-branch {
+  position: relative;
+  padding: 4px 0;
+}
+.north-caltab-map-kids > .north-caltab-map-branch::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--map-line);
+}
+/* 第一颗只从自己的中点往下走，最后一颗只走到自己的中点；
+   独生子没有竖段，直接由父节点横线接过去。 */
+.north-caltab-map-kids > .north-caltab-map-branch:first-child::before {
+  top: 50%;
+}
+.north-caltab-map-kids > .north-caltab-map-branch:last-child::before {
+  bottom: 50%;
+}
+.north-caltab-map-kids > .north-caltab-map-branch:only-child::before {
+  display: none;
+}
+/* 竖主干 → 这一颗子节点左缘的短横线 */
+.north-caltab-map-kids > .north-caltab-map-branch::after {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  width: 18px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 1px;
+  background: var(--map-line);
+}
+
+/* —— 日期节点：固定一列宽，展开后自己居中对着右侧的记录 / 类型节点 —— */
+.north-caltab-map-day {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+}
+.north-caltab-map-day::before,
+.north-caltab-map-group::before,
+.north-caltab-map-type::before {
+  display: none;
+}
+.north-caltab-map-daynode {
+  flex: 0 0 252px;
+  width: 252px;
+  max-width: none;
+  box-sizing: border-box;
+}
+
+/* —— 类型节点：一行 = 类型胶囊 + 向右展开的记录节点 —— */
+.north-caltab-map-type {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  max-width: none;
+}
+.north-caltab-map-typenode {
+  flex: 0 0 176px;
+  width: 176px;
+  max-width: 176px;
+  box-sizing: border-box;
+}
+.north-caltab-map-typename {
+  flex: 1 1 auto;
+}
+
+/* —— 分组节点：一行 = 分组胶囊 + 向右展开的类型节点 —— */
+.north-caltab-map-group {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  max-width: none;
+}
+.north-caltab-map-groupnode {
+  flex: 0 0 156px;
+  width: 156px;
+  max-width: 156px;
+  box-sizing: border-box;
+}
+.north-caltab-map-groupname {
+  flex: 1 1 auto;
+}
+
+/* —— 记录节点：右侧最后一列彩色卡片 —— */
+.north-caltab-map-leaf {
+  max-width: min(360px, 100%);
+  border-radius: 10px;
+}
+@media (max-width: 720px) {
+  .north-caltab-map-rootcol {
+    flex-basis: 168px;
+    width: 168px;
+  }
+  .north-caltab-map-daynode {
+    flex-basis: 232px;
+    width: 232px;
+  }
+  .north-caltab-map-typenode {
+    flex-basis: 164px;
+    width: 164px;
+    max-width: 164px;
+  }
+  .north-caltab-map-groupnode {
+    flex-basis: 148px;
+    width: 148px;
+    max-width: 148px;
+  }
+}
+
+/* ============================================================
+   图谱筛选条 v2：日期单选下拉 + 类型多选下拉
+   ------------------------------------------------------------
+   旧版把整月每一天、所有类型都平铺成两排胶囊：类型一多就出现长横向
+   滚动条，看起来像统计摘要而不是筛选器。现在收起成两个明确的下拉
+   按钮：按钮上显示当前选择与条数，点开才出现选项，点外部自动收起。
+   日期单选、类型可多选；右侧同时显示「当前显示 N 条」与重置入口。
+   ============================================================ */
+.north-caltab-map-filters {
+  position: relative;
+  z-index: 6;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+}
+.north-caltab-map-filterctl {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.north-caltab-map-filterctl .north-caltab-map-filterlabel {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--b3-theme-on-surface-light);
+  white-space: nowrap;
+}
+.north-caltab-map-drop {
+  position: relative;
+}
+.north-caltab-map-dropbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 88%, transparent);
+  border-radius: 9px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 52%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.north-caltab-map-dropbtn:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 32%, var(--b3-border-color));
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 4%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-dropbtn.open {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 44%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 6%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+.north-caltab-map-dropbtn.is-active {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 34%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 9%,
+    var(--b3-theme-background)
+  );
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 82%,
+    var(--b3-theme-on-background)
+  );
+}
+.north-caltab-map-dropvalue {
+  max-width: 138px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.north-caltab-map-dropmeta {
+  flex: 0 0 auto;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-dropbtn.is-active .north-caltab-map-dropmeta,
+.north-caltab-map-dropbtn.open .north-caltab-map-dropmeta {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 66%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-dropchev {
+  flex: 0 0 auto;
+  color: currentColor;
+  opacity: 0.68;
+  transition: transform 0.15s, opacity 0.15s;
+}
+.north-caltab-map-dropbtn.open .north-caltab-map-dropchev {
+  opacity: 1;
+  transform: rotate(180deg);
+}
+
+/* —— 下拉面板：浮在画布上方，内部自己滚动，不再撑宽筛选条 —— */
+.north-caltab-map-menu {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 332px;
+  max-width: calc(100vw - 40px);
+  padding: 10px;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 12px;
+  background: var(--b3-theme-background);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  box-sizing: border-box;
+}
+.north-caltab-map-menu.open {
+  display: block;
+}
+.north-caltab-map-datemenu {
+  width: 316px;
+}
+.north-caltab-map-menuhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+.north-caltab-map-menutitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-menusub {
+  font-size: 10.5px;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-menureset {
+  padding: 2px 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.north-caltab-map-menureset:hover {
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+.north-caltab-map-options {
+  max-height: 304px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1px 3px 1px 1px;
+  scrollbar-width: thin;
+}
+.north-caltab-map-dateoptions,
+.north-caltab-map-typeoptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.north-caltab-map-allopt {
+  grid-column: 1 / -1;
+}
+.north-caltab-map-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.north-caltab-map-opt:hover {
+  background: var(--b3-list-hover);
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-dateopt.on,
+.north-caltab-map-allopt.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 26%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 9%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+}
+.north-caltab-map-typeopt.on {
+  border-color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 30%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 9%,
+    var(--b3-theme-background)
+  );
+  color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 74%,
+    var(--b3-theme-on-background)
+  );
+  font-weight: 600;
+}
+.north-caltab-map-optdot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tt-c, var(--b3-theme-primary));
+}
+.north-caltab-map-optname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.north-caltab-map-dateopt .north-caltab-map-optname small {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-dateopt.on .north-caltab-map-optname small {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 62%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-optmeta {
+  flex: 0 0 auto;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-opt.on .north-caltab-map-optmeta {
+  color: inherit;
+  opacity: 0.72;
+}
+.north-caltab-map-optcheck {
+  position: relative;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 92%, transparent);
+  border-radius: 50%;
+  background: var(--b3-theme-background);
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s;
+}
+.north-caltab-map-typeopt .north-caltab-map-optcheck {
+  border-radius: 4px;
+}
+.north-caltab-map-opt.on .north-caltab-map-optcheck {
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary);
+}
+.north-caltab-map-opt.on .north-caltab-map-optcheck::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1.5px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--b3-theme-on-primary, #fff);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+  box-sizing: border-box;
+}
+.north-caltab-map-menufoot {
+  margin-top: 8px;
+  padding: 7px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--b3-border-color) 68%, transparent);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 右侧结果摘要与重置 —— */
+.north-caltab-map-result {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--b3-theme-on-surface-light);
+  white-space: nowrap;
+}
+.north-caltab-map-result b {
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-result.is-active {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 72%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-result.is-active b {
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-clear {
+  flex: 0 0 auto;
+  height: 28px;
+  margin-left: 0;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 85%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.north-caltab-map-clear:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 32%, transparent);
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 7%, transparent);
+}
+
+@media (max-width: 720px) {
+  .north-caltab-map-filters {
+    gap: 6px 8px;
+    padding: 7px 8px;
+  }
+  .north-caltab-map-dropvalue {
+    max-width: 92px;
+  }
+  .north-caltab-map-result {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: right;
+  }
+  .north-caltab-map-typemenu {
+    right: 0;
+    left: auto;
+    width: min(300px, calc(100vw - 24px));
+  }
+  .north-caltab-map-datemenu {
+    width: min(300px, calc(100vw - 24px));
+  }
+}
+
+/* 更窄的窗口（手机 / 窄侧栏）：下拉面板改为相对整条筛选栏定位，
+   从筛选栏左侧留 8px 展开，避免按钮靠右时右对齐面板被屏幕左边裁掉。 */
+@media (max-width: 520px) {
+  .north-caltab-map-drop {
+    position: static;
+  }
+  .north-caltab-map-menu,
+  .north-caltab-map-typemenu,
+  .north-caltab-map-datemenu {
+    top: calc(100% + 4px);
+    left: 8px;
+    right: auto;
+    width: min(316px, calc(100% - 16px));
+    max-width: none;
+  }
+}
+
+/* 极窄窗口下日期菜单改成单列，保证「12/05 周六」与条数完整显示不省略。 */
+@media (max-width: 375px) {
+  .north-caltab-map-dateoptions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ============================================================
+   图谱筛选条 v3：大面板 · 整月日历 · 自定义筛选
+   ------------------------------------------------------------
+   · 面板相对整条筛选栏定位（.drop 不再做定位祖先），宽度按
+     min(期望宽度, 筛选栏宽度 - 16px) 收敛：桌面更宽敞，窄屏不越界；
+   · 类型下拉：桌面三列、窄屏两列，选项与勾选框放大，16~24 个类型
+     通常一屏看完，更多才在面板内部滚动；
+   · 日期下拉：整月日历格，每天直接标条数；日期再多也只有 5～6 行；
+   · 自定义筛选：左侧月内区间日历 + 右侧关键词 / 时段 / 任务状态，
+     面板过宽时（手机 / 窄侧栏）自动上下堆叠。
+   ============================================================ */
+.north-caltab-map-drop {
+  position: static;
+}
+.north-caltab-map-menu {
+  top: calc(100% + 6px);
+  left: 8px;
+  right: auto;
+  width: min(468px, calc(100% - 16px));
+  max-width: none;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--b3-theme-background);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18), 0 4px 10px rgba(0, 0, 0, 0.07);
+}
+.north-caltab-map-menu.north-caltab-map-datemenu {
+  width: min(468px, calc(100% - 16px));
+  max-height: min(640px, calc(100vh - 140px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.north-caltab-map-menu.north-caltab-map-typemenu {
+  width: min(560px, calc(100% - 16px));
+}
+.north-caltab-map-menu.north-caltab-map-custommenu {
+  width: min(640px, calc(100% - 16px));
+  max-height: min(640px, calc(100vh - 140px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 15px;
+}
+
+/* —— 面板头部 —— */
+.north-caltab-map-menuhead {
+  min-height: 24px;
+  margin-bottom: 10px;
+  padding: 0 2px;
+}
+.north-caltab-map-menutitle {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.north-caltab-map-menusub {
+  font-size: 11.5px;
+}
+.north-caltab-map-menuheadside {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.north-caltab-map-menureset {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.north-caltab-map-menufoot {
+  margin-top: 10px;
+  padding: 8px 2px 0;
+  font-size: 10.5px;
+}
+
+/* —— 类型面板：三列大选项 —— */
+.north-caltab-map-typeoptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  max-height: min(380px, 60vh);
+  padding: 1px 4px 1px 1px;
+}
+.north-caltab-map-typemenu .north-caltab-map-opt {
+  height: 38px;
+  padding: 0 10px;
+  gap: 7px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.north-caltab-map-typeopt .north-caltab-map-optdot {
+  width: 8px;
+  height: 8px;
+}
+.north-caltab-map-optcheck {
+  width: 16px;
+  height: 16px;
+}
+.north-caltab-map-typeopt .north-caltab-map-optcheck {
+  border-radius: 5px;
+}
+.north-caltab-map-opt.on .north-caltab-map-optcheck::after {
+  left: 5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border-width: 0 1.8px 1.8px 0;
+}
+.north-caltab-map-typeopt .north-caltab-map-optmeta {
+  font-size: 11px;
+}
+.north-caltab-map-typeopt.on {
+  border-color: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 34%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--tt-c, var(--b3-theme-primary)) 11%,
+    var(--b3-theme-background)
+  );
+}
+
+/* —— 日期面板：整月日历 —— */
+.north-caltab-map-datecal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.north-caltab-map-monthall {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 42px;
+  margin: 0;
+  padding: 0 12px;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 52%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.north-caltab-map-monthall:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 6%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-monthall.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 9%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-monthalltext {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.north-caltab-map-monthalllabel {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.north-caltab-map-monthallmeta {
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.north-caltab-map-monthall.on .north-caltab-map-monthallmeta {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 62%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-monthall .north-caltab-map-optcheck {
+  margin-left: 2px;
+}
+.north-caltab-map-calweek,
+.north-caltab-map-calgrid,
+.north-caltab-map-rangegrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.north-caltab-map-calweek {
+  padding: 0 1px;
+}
+.north-caltab-map-calweek span {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: center;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-calblank {
+  height: 52px;
+}
+.north-caltab-map-daycell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 36%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.north-caltab-map-daycell:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 32%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 7%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-daynum {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-daycount {
+  font-size: 10px;
+  line-height: 1.1;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.north-caltab-map-daycell.is-empty {
+  background: transparent;
+  opacity: 0.45;
+  cursor: default;
+}
+.north-caltab-map-daycell.is-today:not(.on) {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 26%, transparent);
+}
+.north-caltab-map-daycell.on {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 52%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 12%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 9%, transparent);
+}
+.north-caltab-map-daycell.on .north-caltab-map-daycount {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 72%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+
+/* —— 自定义筛选：左侧区间日历 + 右侧条件 —— */
+.north-caltab-map-custombody {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.north-caltab-map-rangesec {
+  min-width: 0;
+  padding: 10px 10px 9px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 70%, transparent);
+  border-radius: 12px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 28%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-customside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.north-caltab-map-customsec {
+  min-width: 0;
+}
+.north-caltab-map-sechead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 6px;
+}
+.north-caltab-map-sectitle {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-secmeta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-seclink {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.north-caltab-map-seclink:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary) 10%, transparent);
+}
+.north-caltab-map-rangecell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 43px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.north-caltab-map-rangecell:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+.north-caltab-map-rangeday {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-rangecount {
+  font-size: 9.5px;
+  line-height: 1.1;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.north-caltab-map-rangecell.is-empty .north-caltab-map-rangeday {
+  opacity: 0.5;
+}
+.north-caltab-map-rangecell.is-empty .north-caltab-map-rangecount {
+  opacity: 0.5;
+}
+.north-caltab-map-rangecell.is-today:not(.is-start):not(.is-end) {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 30%, transparent);
+}
+.north-caltab-map-rangecell.in-range {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 16%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 10%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-rangecell.in-range .north-caltab-map-rangecount {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 62%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-rangecell.is-start,
+.north-caltab-map-rangecell.is-end,
+.north-caltab-map-rangecell.is-start:hover,
+.north-caltab-map-rangecell.is-end:hover {
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-on-primary, #fff);
+}
+.north-caltab-map-rangecell.is-start .north-caltab-map-rangecount,
+.north-caltab-map-rangecell.is-end .north-caltab-map-rangecount {
+  color: var(--b3-theme-on-primary, #fff);
+  opacity: 0.86;
+}
+.north-caltab-map-rangecell.is-start .north-caltab-map-rangeday,
+.north-caltab-map-rangecell.is-end .north-caltab-map-rangeday {
+  opacity: 1;
+}
+.north-caltab-map-rangehint {
+  margin-top: 8px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-kwbox {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.north-caltab-map-kwinput {
+  width: 100%;
+  height: 36px;
+  padding: 0 34px 0 11px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 92%, transparent);
+  border-radius: 9px;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.north-caltab-map-kwinput::placeholder {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-on-surface-light) 82%,
+    transparent
+  );
+}
+.north-caltab-map-kwinput:focus {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--b3-theme-primary) 11%, transparent);
+}
+.north-caltab-map-kwclear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-on-surface) 10%,
+    transparent
+  );
+  color: var(--b3-theme-on-surface-light);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.north-caltab-map-kwclear:hover {
+  color: var(--b3-theme-primary);
+  background: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+.north-caltab-map-fchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.north-caltab-map-fchip {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 88%, transparent);
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 52%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.north-caltab-map-fchip:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 34%, transparent);
+  color: var(--b3-theme-on-background);
+}
+.north-caltab-map-fchip.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 48%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 12%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+.north-caltab-map-customnote {
+  padding: 10px 12px;
+  border: 1px dashed color-mix(in srgb, var(--b3-border-color) 88%, transparent);
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-customtip {
+  padding-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--b3-theme-on-surface-light);
+}
+.north-caltab-map-filtericon {
+  flex: 0 0 auto;
+  opacity: 0.78;
+}
+.north-caltab-map-custombtn.is-active .north-caltab-map-filtericon,
+.north-caltab-map-custombtn.open .north-caltab-map-filtericon {
+  opacity: 1;
+}
+
+/* —— 中等宽度：类型两列，选项略紧凑，仍能一屏看更多 —— */
+@media (max-width: 560px) {
+  .north-caltab-map-menu {
+    padding: 12px;
+  }
+  .north-caltab-map-menu.north-caltab-map-custommenu {
+    padding: 12px;
+  }
+  .north-caltab-map-typeoptions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    max-height: min(380px, 62vh);
+  }
+  .north-caltab-map-typemenu .north-caltab-map-opt {
+    height: 34px;
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .north-caltab-map-calgrid,
+  .north-caltab-map-rangegrid,
+  .north-caltab-map-calweek {
+    gap: 4px;
+  }
+  .north-caltab-map-daycell {
+    height: 48px;
+    border-radius: 9px;
+  }
+  .north-caltab-map-calblank {
+    height: 48px;
+  }
+  .north-caltab-map-rangecell {
+    height: 40px;
+    border-radius: 8px;
+  }
+  .north-caltab-map-rangesec {
+    padding: 9px 8px 8px;
+  }
+}
+
+/* —— 手机 / 很窄的侧栏：自定义面板上下堆叠，区间日历限宽不拉散 —— */
+@media (max-width: 680px) {
+  .north-caltab-map-custombody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .north-caltab-map-rangesec {
+    max-width: 340px;
+  }
+  .north-caltab-map-customside {
+    padding-top: 0;
+  }
+}
+
+/* ============================================================
+   图谱筛选条 v4：年份 / 月份切换 · 复用 Dock 月历格子
+   ------------------------------------------------------------
+   · 日期面板与自定义区间都多了月份栏：上 / 下个月、可点的年月标题、
+     不在本月时的「本月」快捷返回；
+   · 点年月标题原地切成「选年份 + 12 个月」面板，年份与月份都能直接选，
+     点月份才真正切换图谱窗口，避免空选或反复重绘；
+   · 42 格直接复用 Dock 月历的 .north-lifelog-cal-* 结构与农历 / 节气 /
+     节日副文本，只在本面板内做尺寸与按钮语义的轻量覆盖，深浅主题同源。
+   ============================================================ */
+.north-caltab-map-menu.north-caltab-map-datemenu {
+  width: min(500px, calc(100% - 16px));
+}
+
+/* —— 月份栏 —— */
+.north-caltab-map-monthbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 9px;
+}
+.north-caltab-map-monthnav,
+.north-caltab-map-yearnav {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--b3-theme-on-surface-light);
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.north-caltab-map-monthnav:hover,
+.north-caltab-map-yearnav:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-yearnav:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.north-caltab-map-monthlabel {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 74%, transparent);
+  border-radius: 9px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 42%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.north-caltab-map-monthlabel:hover,
+.north-caltab-map-monthlabel.open {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 42%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 7%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-monthlabel.open {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 9%, transparent);
+}
+.north-caltab-map-monthchev {
+  flex: 0 0 auto;
+  color: currentColor;
+  opacity: 0.72;
+  transition: transform 0.15s, opacity 0.15s;
+}
+.north-caltab-map-monthlabel:hover .north-caltab-map-monthchev,
+.north-caltab-map-monthlabel.open .north-caltab-map-monthchev {
+  opacity: 1;
+}
+.north-caltab-map-monthlabel.open .north-caltab-map-monthchev {
+  transform: rotate(180deg);
+}
+.north-caltab-map-monthtoday {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+  color: var(--b3-theme-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.north-caltab-map-monthtoday:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 48%, transparent);
+  background: color-mix(in srgb, var(--b3-theme-primary) 13%, transparent);
+}
+
+/* —— 年月选择器：年份逐年翻 + 12 个月直接点 —— */
+.north-caltab-map-monthpicker {
+  padding: 2px 1px 3px;
+}
+.north-caltab-map-yearbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.north-caltab-map-yearlabel {
+  min-width: 84px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+  font-variant-numeric: tabular-nums;
+}
+.north-caltab-map-monthpickgrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.north-caltab-map-pickmonth {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--b3-border-color) 78%, transparent);
+  border-radius: 10px;
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-surface) 42%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-on-background);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.north-caltab-map-pickmonth:hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 36%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 7%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+}
+.north-caltab-map-pickmonth.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 54%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 12%,
+    var(--b3-theme-background)
+  );
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 9%, transparent);
+}
+.north-caltab-map-pickerhint {
+  margin-top: 11px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--b3-theme-on-surface-light);
+}
+
+/* —— 复用的 42 格月历：只调按钮外壳与格内密度 —— */
+.north-caltab-map-datecal .north-lifelog-calendar-weekday-row,
+.north-caltab-map-rangecal .north-lifelog-calendar-weekday-row {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 4px;
+}
+.north-caltab-map-datecal .north-lifelog-cal-grid,
+.north-caltab-map-rangecal .north-lifelog-cal-grid {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.north-caltab-map-datecal .north-lifelog-cal-grid {
+  gap: 3px;
+}
+.north-caltab-map-rangecal .north-lifelog-cal-grid {
+  gap: 2px;
+}
+.north-caltab-map-calday {
+  width: 100%;
+  height: 60px;
+  padding: 3px 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  font-family: inherit;
+  line-height: 1.1;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s,
+    box-shadow 0.12s;
+}
+.north-caltab-map-rangecal .north-caltab-map-calday {
+  height: 56px;
+  padding: 2px 1px;
+  border-radius: 9px;
+}
+.north-caltab-map-calday .north-lifelog-cal-num {
+  flex: 0 0 auto;
+}
+.north-caltab-map-calday .north-lifelog-cal-sub {
+  min-height: 12px;
+  max-width: 100%;
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.north-caltab-map-calday .north-lifelog-cal-dots {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.north-caltab-map-calcount {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  font-size: 9.5px;
+  line-height: 1.1;
+  color: var(--b3-theme-on-surface-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 日期面板：可选日、已选日、空日期与跨月格 */
+.north-caltab-map-datecal .north-caltab-map-calday:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 22%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 6%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-calday.is-outside {
+  opacity: 0.48;
+}
+.north-caltab-map-calday.is-outside:not(:disabled):hover {
+  opacity: 0.92;
+}
+.north-caltab-map-datecal .north-caltab-map-calday.is-empty:not(.on) {
+  opacity: 0.55;
+  cursor: default;
+}
+.north-caltab-map-datecal .north-caltab-map-calday.is-empty.is-outside {
+  opacity: 0.32;
+}
+.north-caltab-map-datecal .north-caltab-map-calday.on {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 48%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 10%,
+    var(--b3-theme-background)
+  );
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary) 8%, transparent);
+}
+.north-caltab-map-datecal
+  .north-caltab-map-calday.on:not(.today)
+  .north-lifelog-cal-num {
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+}
+.north-caltab-map-datecal .north-caltab-map-calday.on .north-caltab-map-calcount {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 66%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+
+/* 区间面板：范围淡底、起止日主色实底，副文本与条数同步反色 */
+.north-caltab-map-rangecal:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 24%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 7%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-rangecal.is-inrange {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 18%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 10%,
+    var(--b3-theme-background)
+  );
+}
+.north-caltab-map-rangecal.is-inrange:not(.is-range-start):not(.is-range-end)
+  .north-lifelog-cal-num {
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+}
+.north-caltab-map-rangecal.is-inrange .north-caltab-map-calcount {
+  color: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 62%,
+    var(--b3-theme-on-surface-light)
+  );
+}
+.north-caltab-map-rangecal.is-range-start,
+.north-caltab-map-rangecal.is-range-end,
+.north-caltab-map-rangecal.is-range-start:hover,
+.north-caltab-map-rangecal.is-range-end:hover {
+  border-color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-on-primary, #fff);
+  box-shadow: 0 2px 7px color-mix(in srgb, var(--b3-theme-primary) 24%, transparent);
+}
+.north-caltab-map-rangecal.is-range-start .north-lifelog-cal-num,
+.north-caltab-map-rangecal.is-range-end .north-lifelog-cal-num,
+.north-caltab-map-rangecal.is-range-start .north-lifelog-cal-sub,
+.north-caltab-map-rangecal.is-range-end .north-lifelog-cal-sub,
+.north-caltab-map-rangecal.is-range-start .north-caltab-map-calcount,
+.north-caltab-map-rangecal.is-range-end .north-caltab-map-calcount {
+  color: var(--b3-theme-on-primary, #fff);
+  opacity: 1;
+}
+.north-caltab-map-rangecal.is-empty:not(.is-range-start):not(.is-range-end)
+  .north-lifelog-cal-num,
+.north-caltab-map-rangecal.is-empty:not(.is-range-start):not(.is-range-end)
+  .north-lifelog-cal-sub,
+.north-caltab-map-rangecal.is-empty:not(.is-range-start):not(.is-range-end)
+  .north-lifelog-cal-dots,
+.north-caltab-map-rangecal.is-empty:not(.is-range-start):not(.is-range-end)
+  .north-caltab-map-calcount {
+  opacity: 0.5;
+}
+.north-caltab-map-rangecal.is-empty.is-inrange
+  .north-lifelog-cal-num {
+  opacity: 1;
+}
+
+/* 深色主题：周末数字提亮，避免沿用浅色红时发暗 */
+[data-theme-mode="dark"]
+  .north-caltab-map-calday.weekend
+  .north-lifelog-cal-num {
+  color: #ff8582;
+}
+[data-theme-mode="dark"]
+  .north-caltab-map-rangecal.is-range-start
+  .north-lifelog-cal-num,
+[data-theme-mode="dark"]
+  .north-caltab-map-rangecal.is-range-end
+  .north-lifelog-cal-num {
+  color: var(--b3-theme-on-primary, #fff);
+}
+
+/* 焦点可见性：键盘切换月份 / 日期时给明确轮廓 */
+.north-caltab-map-monthnav:focus-visible,
+.north-caltab-map-yearnav:focus-visible,
+.north-caltab-map-monthlabel:focus-visible,
+.north-caltab-map-monthtoday:focus-visible,
+.north-caltab-map-pickmonth:focus-visible,
+.north-caltab-map-calday:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--b3-theme-primary) 58%, transparent);
+  outline-offset: 1px;
+}
+
+/* 自定义区间左栏较窄：月份栏与年月网格收紧一档 */
+.north-caltab-map-rangesec .north-caltab-map-monthbar {
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.north-caltab-map-rangesec .north-caltab-map-monthnav {
+  width: 27px;
+  height: 27px;
+}
+.north-caltab-map-rangesec .north-caltab-map-monthlabel {
+  height: 29px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.north-caltab-map-rangesec .north-caltab-map-monthtoday {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+.north-caltab-map-rangesec .north-caltab-map-yearbar {
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.north-caltab-map-rangesec .north-caltab-map-monthpickgrid {
+  gap: 5px;
+}
+.north-caltab-map-rangesec .north-caltab-map-pickmonth {
+  height: 36px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+@media (max-width: 560px) {
+  .north-caltab-map-calday {
+    height: 56px;
+    padding: 2px 1px;
+    border-radius: 9px;
+  }
+  .north-caltab-map-rangecal .north-caltab-map-calday {
+    height: 52px;
+  }
+  .north-caltab-map-monthlabel {
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 375px) {
+  .north-caltab-map-monthpickgrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .north-caltab-map-pickmonth {
+    height: 36px;
+  }
+  .north-caltab-map-calday {
+    padding-right: 0;
+    padding-left: 0;
+  }
+  .north-caltab-map-calday .north-lifelog-cal-sub {
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+  .north-caltab-map-calcount {
+    font-size: 9px;
   }
 }
 

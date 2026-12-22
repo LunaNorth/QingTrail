@@ -61,6 +61,25 @@
     metric: "指标",
   };
 
+  /* 图谱「自定义筛选」的时段档位：按记录开始时间落点判断，左闭右开。
+     凌晨 00–06、上午 06–12、下午 12–18、晚上 18–24；没有时间的记录
+     在选择具体时段时不参与（全天不过滤）。 */
+  const CAL_MAP_PERIODS = [
+    { value: "morning", label: "上午", from: 360, to: 720, time: "06:00–12:00" },
+    { value: "afternoon", label: "下午", from: 720, to: 1080, time: "12:00–18:00" },
+    { value: "evening", label: "晚上", from: 1080, to: 1440, time: "18:00–24:00" },
+    { value: "night", label: "凌晨", from: 0, to: 360, time: "00:00–06:00" },
+  ];
+
+  /* 图谱自定义筛选的默认值。kw 原样保存输入方便继续编辑；其他字段为空 = 不限。 */
+  const CAL_MAP_CUSTOM_DEFAULT = {
+    kw: "",
+    period: "",
+    status: "",
+    rangeFrom: "",
+    rangeTo: "",
+  };
+
   /* —— 「间隔」块属性（旧兼容槽位，默认不再写入） ——
      表格 / 时间轴里的「间隔」列一直是渲染时现算的；早期为了给代码片段 / 主题
      在块上直接显示，曾把它落成块属性。
@@ -358,21 +377,25 @@
      需求：一个习惯总也养不成的时候，往回找它的**前置习惯** ——
      先做阻力最小的那一步，目标习惯才立得住。
 
-     关系图按前置链分列（没有前置的在最左），同一列内上下排开；
+     关系图按前置链分层，像一张自上而下的国策树：
+     没有前置的在最上面，有前置的排在下一层；同层左右铺开，
      节点是绝对定位的卡片、连线是铺在下面的一层 SVG。
      三个尺寸都写死，**不测 DOM** —— 卡片等宽等高、列距一致，
      连线才不会忽长忽短；也因此这一块不需要像指标折线那样二次成图，
      重绘成本几乎为零（几十张卡也只是几十个 div）。 */
-  /* 卡片宽度与列距是量出来的：四列正好铺满一个常规宽度的标签页
-     （4 × 184 + 3 × 46 = 874，比常规宽度下的 896 内容宽还留了一档余量），
-     再多就横向滚动 —— 图宽了拖横条，卡片不压缩，连线才对得上。 */
+  /* 卡片宽度不变；同层相邻卡片之间留 24px，层与层之间留 58px 走连线。
+     同层节点多了就横向滚动，卡片不压缩，连线才对得上。 */
   const CHAIN_CARD_W = 184;
   /* 卡片高度必须与 index.css 里 .north-caltab-chain-card 的 height 一致 ——
      连线端点按这个数算，两边差一点箭头就扎不进卡片 */
   const CHAIN_CARD_H = 86;
-  /* 列与列之间的水平空档：要放得下「引出 → 拐弯 → 进卡片」这段曲线 */
-  const CHAIN_COL_GAP = 46;
-  const CHAIN_ROW_GAP = 18;
+  /* 同层节点之间的水平空档 */
+  const CHAIN_COL_GAP = 24;
+  /* 层与层之间的垂直空档：要放得下「向下 → 拐弯 → 进卡片」这段曲线 */
+  const CHAIN_ROW_GAP = 58;
+  /* 跨层连线走就近竖向通道时，相邻两条通道错开的横向间距；
+     万一所有近路都被卡片挡住，最右侧兜底走廊也用这个档位 */
+  const CHAIN_LANE_GAP = 10;
   /* 关系图卡头那枚展开 / 收起箭头：内联 path，不依赖思源图标清单
      （与习惯分组那张卡的 chev 同一个形状，收起时由 CSS 转 90°） */
   const CHAIN_CHEV_SVG =
@@ -961,6 +984,25 @@
   const LUNAR_MIN_YEAR = 1900;
   const LUNAR_MAX_YEAR = 2049;
 
+  /* ---- 侧栏「＋添加记录」选类型时的显示方式（设置 → 控制设置里可选） ----
+     used   —— 仅用过的类型（默认，沿用旧版）：只显示记录里出现过的类型，
+               一条记录都没有时退回配置类型；面板保持旧版的扁平芯片样式；
+     config —— 仅配置类型：只显示类型管理里配置的类型，不补充记录里的其他类型；
+     all    —— 全部类型：类型管理里配置的（内置预设 + 用户新增）全量显示，
+               记录里出现过但未配置的类型作为补充段排在最后，按分组展示。
+     默认保持旧版行为，是因为不少用户习惯「最近用过的就那几个」；
+     想看全部类型名的用户可以在设置里自行切到后两档。 */
+  const PICK_TYPE_MODE_OPTIONS = [
+    { value: "used", label: "仅用过的类型（默认）" },
+    { value: "config", label: "仅配置类型" },
+    { value: "all", label: "全部类型" },
+  ];
+  const DEFAULT_PICK_TYPE_MODE = "used";
+  const normPickTypeMode = (value) =>
+    PICK_TYPE_MODE_OPTIONS.some((o) => o.value === value)
+      ? value
+      : DEFAULT_PICK_TYPE_MODE;
+
   /* 默认类型分组：首次使用时填入 settings.typeGroups；用户可在插件设置中自由增删、改色与排序 */
   const DEFAULT_TYPE_GROUPS = [
     {
@@ -1397,10 +1439,31 @@
          搜索词（空串 = 没在搜）、时间范围筛选（"" = 全部 /
          "today" / "week" / "month"）、筛选面板开合 —— 重绘后都据此恢复。 */
       this._calTabTableSearch = "";
-      /* 图谱视图里被展开记录的类型名（Set）。只活在内存里 ——
-         这是「当下想细看哪一枝」，不是需要长期记住的偏好；
-         重绘 / 切筛选都会保留，切到别的视图再回来也还在。 */
+      /* 图谱视图里展开的日期节点与类型节点（Set）。
+         日期键形如 day:2026-12-05，类型键同时带日期与分组，
+         所以同一种类型在不同日期下互不影响。只活在内存里。 */
       this._calTabMapExpanded = new Set();
+      /* 图谱自己的单日筛选（空串 = 全月）。顶部工具栏的类型筛选仍复用
+         _calTabTypeFilter，不再另造一套；这样切回月历 / 表格时口径一致。 */
+      this._calTabMapDateKey = "";
+      /* 图谱的排列方式：type = 按类型分组后展开（默认，先看类型汇总再点开记录）；
+         time = 按当天时间顺序逐条展开。两种都是同一份记录，只换读法。 */
+      this._calTabMapLayout = "type";
+      /* 图谱筛选条当前展开的是哪一个下拉："" / "date" / "type" / "custom"。
+         只活在内存里；点外部、选完日期或重置时收起。 */
+      this._calTabMapMenu = "";
+      /* 年月选择器展开时记着正在挑的年份（0 = 未展开）。
+         它只是在选目标年月，还没真正切换图谱；点月份后才改 _calTabMonth。 */
+      this._calTabMapMonthPick = 0;
+      /* 图谱「自定义筛选」：日期区间 / 关键词 / 时段 / 任务状态。
+         全部为空 = 不启用；日期区间限定在正在看的这个月内。 */
+      this._calTabMapCustom = Object.assign({}, CAL_MAP_CUSTOM_DEFAULT);
+      /* 关键词输入触发的重绘要把焦点和光标还给输入框，只对该次重绘生效。 */
+      this._calTabMapKwFocus = false;
+      this._calTabMapKwTimer = null;
+      /* 每进一个新月份，自动展开最近有记录的那一天；同一月份里用户收起后
+         不再反复弹开。 */
+      this._calTabMapSeenMonth = "";
       this._calTabTableTimeFilter = "";
       this._calTabTableFilterOpen = false;
       /* 回顾里被展开全文的那几条（按记录 id 存）。只活在内存里：
@@ -1433,6 +1496,8 @@
       this._calTabTableFilterDocClick = null;
       /* 收起筛选面板用的文档级监听（卸载时要摘掉） */
       this._calTabTypesDocClick = null;
+      /* 收起图谱筛选下拉用的文档级监听（卸载时要摘掉） */
+      this._calTabMapMenuDocClick = null;
       /* 「创建的文档」这份数据的缓存；换数据源时整体作废 */
       this._calDocsCache = null;
       this._calDocsCacheTime = 0;
@@ -1538,6 +1603,17 @@
       this.data.recordScope = normRecordScope(this.data.recordScope);
       /* 时间计算模式：默认结束模式，只接受候选档位 */
       this.data.timeCalcMode = normTimeMode(this.data.timeCalcMode);
+      /* 添加记录时的类型列表显示方式：默认「仅用过的类型」（沿用旧版行为与旧版扁平样式）。
+         这个设置刚加上时默认档曾经不是它，试验期间可能已经把旧默认值写进了 data；
+         所以用一个版本号做一次性校正 —— 没写过这个号就回到默认档；
+         之后用户自己在设置里选了哪一档，就只认他选的，不再被升级覆盖。 */
+      if (this.data.pickTypeModeVersion !== 1) {
+        this.data.pickTypeMode = DEFAULT_PICK_TYPE_MODE;
+        this.data.pickTypeModeVersion = 1;
+        this._defaultsMigrated = true;
+      } else {
+        this.data.pickTypeMode = normPickTypeMode(this.data.pickTypeMode);
+      }
       /* 间隔属性：默认关 —— 间隔是「相邻记录」算出来的派生值，
          不是这条记录自身的事实。写进块属性后会随文档同步，
          两端离线期间看到的邻条不同，算出的值就不同，同步必判冲突。
@@ -1804,6 +1880,11 @@
         document.removeEventListener("click", this._calTabTypesDocClick);
         this._calTabTypesDocClick = null;
       }
+      /* 摘掉图谱筛选下拉的「点外部收起」监听 */
+      if (this._calTabMapMenuDocClick) {
+        document.removeEventListener("click", this._calTabMapMenuDocClick);
+        this._calTabMapMenuDocClick = null;
+      }
       /* 摘掉表格筛选面板的「点外部收起」监听，顺手清掉搜索的防抖定时器 */
       if (this._calTabTableFilterDocClick) {
         document.removeEventListener("click", this._calTabTableFilterDocClick);
@@ -1817,6 +1898,10 @@
       if (this._calTabSearchTimer) {
         clearTimeout(this._calTabSearchTimer);
         this._calTabSearchTimer = null;
+      }
+      if (this._calTabMapKwTimer) {
+        clearTimeout(this._calTabMapKwTimer);
+        this._calTabMapKwTimer = null;
       }
       /* 移动端收起侧栏后延迟隐藏遮罩的定时器 */
       if (this._mobileMaskTimer) {
@@ -2026,6 +2111,35 @@
           controlType: "button",
           buttonText: "管理",
           onClick: () => this._openTypesManagerModal(),
+        })
+      );
+
+      /* —— 控制设置：添加记录时的类型列表 ——
+         侧栏「＋」弹出的类型选择面板里显示哪些类型，按每个人的习惯三选一：
+         仅用过的类型（默认，旧版行为与旧版扁平样式）/ 仅配置类型 / 全部类型（配置全量 + 记录补充）。
+         改动只影响下一次打开面板（openPick 每次都现取最新设置），
+         不需要重查数据库，也不用重绘已有记录。 */
+      controlCard.appendChild(
+        this._buildRow({
+          title: "添加记录时的类型列表",
+          desc:
+            "点侧栏「＋」添加记录时显示哪些类型。\n" +
+            "仅用过的类型（默认）：只显示记录里出现过的类型；没有记录时显示全部配置。\n" +
+            "仅配置类型：只显示类型管理里配置的类型。\n" +
+            "全部类型：预设与新增始终全在，并补充记录里未配置的类型。",
+          controlType: "select",
+          options: PICK_TYPE_MODE_OPTIONS,
+          value: this._pickTypeMode(),
+          onChange: (v) => {
+            const mode = normPickTypeMode(v);
+            if (this.data.pickTypeMode === mode) return;
+            this.data.pickTypeMode = mode;
+            this._persist("保存添加记录时的类型列表");
+            const label =
+              (PICK_TYPE_MODE_OPTIONS.find((o) => o.value === mode) || {}).label ||
+              mode;
+            showMessage(`${NAME}：添加记录时的类型列表已改为「${label}」`);
+          },
         })
       );
 
@@ -7186,8 +7300,8 @@
             </button>
             <div class="north-lifelog-pick-overlay" id="lifelogDockPickOverlay" style="display:none">
                 <div class="north-lifelog-pick-bg"></div>
-                <div class="north-lifelog-pick-panel" id="lifelogDockPickPanel">
-                    <div class="north-lifelog-pick-title">选择类型</div>
+                <div class="north-lifelog-pick-panel" id="lifelogDockPickPanel" role="dialog" aria-modal="true" aria-labelledby="lifelogDockPickTitle">
+                    <div class="north-lifelog-pick-title" id="lifelogDockPickTitle">选择类型</div>
                     <div class="north-lifelog-pick-types" id="lifelogDockPickTypes"></div>
                     <button class="north-lifelog-pick-close" id="lifelogDockPickClose">取消</button>
                 </div>
@@ -8097,6 +8211,41 @@
       return this._calTabAnchor instanceof Date ? this._calTabAnchor : new Date();
     }
 
+    /* 固定 6 行 42 格的整月底座，月历标签页与图谱日期筛选共用。
+       每格带上是否本月、是否周末以及农历 / 节气 / 节日副文本，
+       周首对齐 _calWeekStart()，和 Dock 月历、星期表头始终是同一口径。 */
+    _calMonthGrid(anchorDate) {
+      const anchor = anchorDate instanceof Date ? anchorDate : new Date();
+      const year = anchor.getFullYear();
+      const month = anchor.getMonth();
+      const weekStart = this._calWeekStart();
+      const first = new Date(year, month, 1);
+      const lead =
+        weekStart === 1
+          ? first.getDay() === 0
+            ? 6
+            : first.getDay() - 1
+          : first.getDay();
+      const start = new Date(year, month, 1 - lead);
+      const days = [];
+      for (let i = 0; i < 42; i += 1) {
+        const date = new Date(
+          start.getFullYear(),
+          start.getMonth(),
+          start.getDate() + i
+        );
+        days.push({
+          date,
+          key: this._calKey(date),
+          inMonth:
+            date.getFullYear() === year && date.getMonth() === month,
+          weekend: date.getDay() === 0 || date.getDay() === 6,
+          sub: this._getLifelogCalendarSubtext(date),
+        });
+      }
+      return { year, month, weekStart, days };
+    }
+
     /* ============================================================
      * 图谱视图（按类型展开的思维导图）
      * ------------------------------------------------------------
@@ -8111,6 +8260,29 @@
      *     实例上，切筛选 / 重绘后原样恢复。
      * 未配置分组的类型统一挂到「未分组」，不会因为没有分组就从图上消失。
      * ============================================================ */
+
+    /* 图谱自定义筛选的状态：老实例 / 测试假对象没有初始化时补成默认值，
+       字段类型不对也顺手纠正，后面所有读取都走这一处。 */
+    _calMapCustom() {
+      if (!this._calTabMapCustom || typeof this._calTabMapCustom !== "object") {
+        this._calTabMapCustom = Object.assign({}, CAL_MAP_CUSTOM_DEFAULT);
+      }
+      const c = this._calTabMapCustom;
+      ["kw", "period", "status", "rangeFrom", "rangeTo"].forEach((k) => {
+        if (typeof c[k] !== "string") c[k] = "";
+      });
+      return c;
+    }
+
+    /* 清空自定义筛选的全部条件（不影响日期 / 类型 / 任务那几个快捷筛选）。 */
+    _resetCalMapCustom() {
+      this._calTabMapCustom = Object.assign({}, CAL_MAP_CUSTOM_DEFAULT);
+      this._calTabMapKwFocus = false;
+      if (this._calTabMapKwTimer) {
+        clearTimeout(this._calTabMapKwTimer);
+        this._calTabMapKwTimer = null;
+      }
+    }
 
     /* 当前图谱要展示的一个月：从月首到月末，按 _calMonthAnchor() 走。
        返回 { year, month, from, to, label }，from / to 是本地时间边界。 */
@@ -8127,14 +8299,183 @@
       };
     }
 
-    /* 这个月的记录（已过数据源与工具栏筛选）。
-       用日期键比较，不构造 Date：记录上的 date 本来就是 YYYY-MM-DD。 */
-    _calMapRecords() {
-      const win = this._calMapWindow();
+    /* 图谱筛选里正在挑的年份；0 表示年月选择器没展开。 */
+    _calMapPickYear() {
+      const year = Number(this._calTabMapMonthPick);
+      if (!Number.isInteger(year) || year < 1900 || year > 2099) return 0;
+      return year;
+    }
+
+    /* 切换图谱正在查看的月份。月份就是图谱的窗口本身：
+       换月后旧的单日选择与月内自定义区间一起失效，类型 / 关键词 / 时段 /
+       任务状态这些跨月条件继续保留；同时展开新月份最近一个匹配日。 */
+    _calMapGoMonth(year, month) {
+      const y = Number(year);
+      const m = Number(month);
+      if (!Number.isInteger(y) || !Number.isInteger(m) || m < 0 || m > 11) {
+        return false;
+      }
+      const base = this._calMonthAnchor();
+      const changed =
+        base.getFullYear() !== y || base.getMonth() !== m;
+      this._calTabMonth = new Date(y, m, 1);
+      this._calTabMapMonthPick = 0;
+      if (!changed) return false;
+      this._calTabMapDateKey = "";
+      const custom = this._calMapCustom();
+      custom.rangeFrom = "";
+      custom.rangeTo = "";
+      this._calMapRevealLatestDay();
+      return true;
+    }
+
+    /* 日期 / 自定义区间共用的月份栏：上个月、可点的年月、下个月、回本月。
+       「本月」只在看的不是当前月时出现，平时不占视线。 */
+    _calMapMonthBarHtml(win, active) {
+      const pickerOpen = !!active && !!this._calMapPickYear();
+      const now = new Date();
+      const isThisMonth =
+        win.year === now.getFullYear() && win.month === now.getMonth();
+      const leftIcon =
+        '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const rightIcon =
+        '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const chevIcon =
+        '<svg class="north-caltab-map-monthchev" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      return `<div class="north-caltab-map-monthbar">
+          <button class="north-caltab-map-monthnav" type="button" data-caltab-map-month="-1" aria-label="上个月" data-tip="上个月">${leftIcon}</button>
+          <button class="north-caltab-map-monthlabel${
+            pickerOpen ? " open" : ""
+          }" type="button" data-caltab-map-monthpick aria-haspopup="dialog" aria-expanded="${pickerOpen}" data-tip="切换年份和月份">
+              <span class="north-caltab-map-monthlabeltext">${win.year}年${
+        win.month + 1
+      }月</span>${chevIcon}
+          </button>
+          <button class="north-caltab-map-monthnav" type="button" data-caltab-map-month="1" aria-label="下个月" data-tip="下个月">${rightIcon}</button>
+          ${
+            isThisMonth
+              ? ""
+              : '<button class="north-caltab-map-monthtoday" type="button" data-caltab-map-month="today" data-tip="回到当前月份">本月</button>'
+          }
+      </div>`;
+    }
+
+    /* 年月选择器：年份可逐年翻，12 个月点一下直接切换图谱月份。
+       范围收在 1900–2099，既覆盖现有农历数据，也避免误翻到离谱年份。 */
+    _calMapMonthPickerHtml() {
+      const year = this._calMapPickYear();
+      if (!year) return "";
+      const minYear = 1900;
+      const maxYear = 2099;
+      const leftIcon =
+        '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const rightIcon =
+        '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const current = this._calMapWindow();
+      const monthCells = Array.from({ length: 12 }, (_, index) => {
+        const on = current.year === year && current.month === index;
+        return `<button class="north-caltab-map-pickmonth${
+          on ? " on" : ""
+        }" type="button" data-caltab-map-pickmonth="${index}" aria-pressed="${on}">${
+          index + 1
+        }月</button>`;
+      }).join("");
+      return `<div class="north-caltab-map-monthpicker" role="dialog" aria-label="选择年份与月份">
+          <div class="north-caltab-map-yearbar">
+              <button class="north-caltab-map-yearnav" type="button" data-caltab-map-pickyear="-1" aria-label="上一年" data-tip="上一年"${
+                year <= minYear ? " disabled" : ""
+              }>${leftIcon}</button>
+              <span class="north-caltab-map-yearlabel">${year}年</span>
+              <button class="north-caltab-map-yearnav" type="button" data-caltab-map-pickyear="1" aria-label="下一年" data-tip="下一年"${
+                year >= maxYear ? " disabled" : ""
+              }>${rightIcon}</button>
+          </div>
+          <div class="north-caltab-map-monthpickgrid">${monthCells}</div>
+          <div class="north-caltab-map-pickerhint">切年份后点月份，图谱与日历会一起切换。</div>
+      </div>`;
+    }
+
+    /* 这个月的记录。图谱自己的日期筛选、类型筛选可以按需跳过，
+       用来给筛选条计算各选项的条数（否则筛完只剩当前选项，没法换）。 */
+    _calMapRecords(opts) {
+      const o = opts || {};
+      const win =
+        o.anchor instanceof Date
+          ? { year: o.anchor.getFullYear(), month: o.anchor.getMonth() }
+          : this._calMapWindow();
       const head = `${win.year}-${pad2(win.month + 1)}`;
-      return (this._calTabFilteredRecords() || []).filter(
-        (r) => r && typeof r.date === "string" && r.date.slice(0, 7) === head
-      );
+      const includeDate = o.includeDate !== false;
+      const includeType = o.includeType !== false;
+      const includeTask = o.includeTask !== false;
+      const includeCustom = o.includeCustom !== false;
+      const includeRange = includeCustom && o.includeRange !== false;
+      const datePick = includeDate ? this._calTabMapDateKey || "" : "";
+      const picked =
+        this._calTabTypeFilter instanceof Set ? this._calTabTypeFilter : new Set();
+      /* 自定义筛选：关键词、时段、任务状态、月内日期区间。
+         统计各筛选项条数时可以单独跳过日期区间（includeRange:false），
+         否则选完区间后其它日期全变成 0 条。 */
+      const custom = includeCustom ? this._calMapCustom() : null;
+      const kw = custom ? String(custom.kw || "").trim().toLowerCase() : "";
+      const periodKey = custom ? String(custom.period || "") : "";
+      const period = periodKey
+        ? CAL_MAP_PERIODS.find((p) => p.value === periodKey) || null
+        : null;
+      const wantTaskInfo =
+        includeTask &&
+        (!!this._calTabTaskOnly || !!(custom && custom.status));
+      const taskTypesOn = wantTaskInfo
+        ? this._taskTypes().length > 0 && this._calSource() !== "docs"
+        : false;
+      const taskOnly =
+        !!this._calTabTaskOnly &&
+        taskTypesOn;
+      const statusKey =
+        custom && includeTask && taskTypesOn ? String(custom.status || "") : "";
+      let rangeFrom = includeRange ? String(custom.rangeFrom || "") : "";
+      let rangeTo = includeRange ? String(custom.rangeTo || "") : "";
+      if (rangeFrom.slice(0, 7) !== head) rangeFrom = "";
+      if (rangeTo.slice(0, 7) !== head) rangeTo = "";
+      return (this._calSourceRecords() || []).filter((r) => {
+        if (!r || typeof r.date !== "string") return false;
+        if (r.date.slice(0, 7) !== head) return false;
+        if (datePick && r.date !== datePick) return false;
+        if (taskOnly && !this._isTaskRecord(r)) return false;
+        if (includeType && picked.size) {
+          const type = String(r.type == null ? "" : r.type).trim();
+          if (!picked.has(type)) return false;
+        }
+        if (includeCustom) {
+          if (
+            kw &&
+            String(r.content == null ? "" : r.content)
+              .toLowerCase()
+              .indexOf(kw) < 0
+          ) {
+            return false;
+          }
+          if (period) {
+            const tr = this._parseTimeRange(r.time);
+            if (!tr) return false;
+            if (tr.start < period.from || tr.start >= period.to) return false;
+          }
+          if (
+            statusKey === "done" &&
+            !(this._isTaskRecord(r) && r.done)
+          ) {
+            return false;
+          }
+          if (
+            statusKey === "todo" &&
+            !(this._isTaskRecord(r) && !r.done)
+          ) {
+            return false;
+          }
+          if (rangeFrom && r.date < rangeFrom) return false;
+          if (rangeTo && r.date > rangeTo) return false;
+        }
+        return true;
+      });
     }
 
     /* 类型名 → 它所属的分组名。分组按 typeGroups 的配置顺序找；
@@ -8152,216 +8493,987 @@
       return "未分组";
     }
 
-    /* 把当月记录聚成「分组 → 类型」两层。返回按条数降序的数组，
-       空分组不返回（图上不画空枝）。每条类型带：
-         name / color / count / minutes / records（按时间正序）
-       分组带：name / color（取组色，组没配就取组内第一条类型色）/ count / minutes / types。
-       minutes 与统计 / 表格同一口径：_statsTypeDurations 只算「有类型 + 能解析时间」
-       的那些，这里直接复用它，不另写一套时长规则。 */
-    _calMapTree() {
-      const records = this._calMapRecords();
-      const { minutes } = this._statsTypeDurations(records);
-      const groupMap = new Map();
-      const groupOrder = [];
-      (this.data.typeGroups || []).forEach((g) => {
-        const name = String(g.name == null ? "" : g.name).trim() || "未分组";
-        if (!groupMap.has(name)) {
-          groupMap.set(name, {
-            name,
-            color: String(g.color || "").trim(),
-            types: new Map(),
-          });
-          groupOrder.push(name);
-        }
-      });
-      const ensureGroup = (name) => {
-        if (!groupMap.has(name)) {
-          groupMap.set(name, { name, color: "", types: new Map() });
-          groupOrder.push(name);
-        }
-        return groupMap.get(name);
-      };
-
-      records.forEach((r) => {
-        const rawType = String((r && r.type) || "").trim();
-        const type = rawType || "未分类";
-        /* 空类型单独归到「未分组」；不能拿显示名「未分类」去反查分组 ——
-           万一用户真的建了一个叫「未分类」的类型，会被误当成空类型。 */
-        const group = ensureGroup(rawType ? this._calMapGroupOf(rawType) : "未分组");
-        let node = group.types.get(type);
-        if (!node) {
-          node = {
-            name: type,
-            color: this._colorOf(type) || DEFAULT_TYPE_COLOR,
-            count: 0,
-            minutes: 0,
-            records: [],
-          };
-          group.types.set(type, node);
-        }
-        node.count += 1;
-        node.records.push(r);
-      });
-
-      const tree = [];
-      groupOrder.forEach((name) => {
-        const g = groupMap.get(name);
-        const types = Array.from(g.types.values());
-        if (!types.length) return;
-        types.forEach((t) => {
-          /* 时长是「这个类型整月的合计」，只在循环外取一次。
-             早先写在逐条累加里会把同一个总数按条数重复叠加。 */
-          t.minutes = minutes.get(t.name) || 0;
-          t.records.sort((a, b) => {
-            const ta = String((a && a.time) || "");
-            const tb = String((b && b.time) || "");
-            return ta.localeCompare(tb, "zh-Hans-CN");
-          });
-        });
-        types.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-        tree.push({
-          name: g.name,
-          /* 组色：配了用组色，没配就跟随组里最大的那个类型，连线不会变成一片灰 */
-          color: g.color || (types[0] && types[0].color) || DEFAULT_TYPE_COLOR,
-          count: types.reduce((n, t) => n + t.count, 0),
-          minutes: types.reduce((n, t) => n + t.minutes, 0),
-          types,
-        });
-      });
-      tree.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-      return tree;
+    /* 筛选后把最近一个仍有记录的日期展开，避免整屏只剩一排收起节点。 */
+    _calMapRevealLatestDay() {
+      const days = this._calMapTree();
+      if (!days.length) return;
+      if (!(this._calTabMapExpanded instanceof Set)) {
+        this._calTabMapExpanded = new Set();
+      }
+      this._calTabMapExpanded.add("day:" + days[0].key);
     }
 
-    /* 图谱的 HTML。三列：中心月 → 类型分组 → 类型 / 记录。
-       做成「横向分层」而不是 SVG 曲线图，原因有三个：
-         1. 记录内容长短差别很大，SVG 里得算文本宽度、自动折行、避让碰撞，
-            一套下来几百行，还容易在窄窗口里糊成一团；
-         2. 思源的标签页宽度随时会变（左右栏一拖就变），CSS 布局天然自适应，
-            线用伪元素从左边伸过来即可，缩放窗口不会错位；
-         3. 记录节点要能点击跳原文、右键改内容、任务打勾 —— 直接复用现有事件，
-            不用在 canvas / SVG 里再做一套命中检测。
-       读起来仍然是思维导图：所有连线从中心那一列向右分叉，层级一目了然。 */
+    /* 类型节点的展开键：同一种类型出现在不同日期时，各自展开、互不牵连。 */
+    _calMapTypeKey(dateKey, groupName, typeName) {
+      return (
+        "type:" +
+        encodeURIComponent(dateKey) +
+        ":" +
+        encodeURIComponent(groupName) +
+        ":" +
+        encodeURIComponent(typeName)
+      );
+    }
+
+    /* 把记录聚成「日期 → 分组 → 类型」。日期是最上面一层，
+       所以一个月里哪几天有记录、每天落在哪些事上，一眼就能看出来。
+       返回按日期倒序排列的数组；每个日期带：
+         key / day / weekday / count / minutes / groups / types
+       groups 里的类型带 count / minutes / records；当分组只有一个同名类型
+       （固定 → 固定、工作 → 工作）时标记 collapsed，渲染时省掉重复的一层。
+       minutes 与统计 / 表格同一口径：直接复用 _statsTypeDurations。 */
+    _calMapTree() {
+      const records = this._calMapRecords();
+      const byDate = new Map();
+      records.forEach((r) => {
+        if (!byDate.has(r.date)) byDate.set(r.date, []);
+        byDate.get(r.date).push(r);
+      });
+      const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+      const minuteOf = (r) => {
+        const m = String((r && r.time) || "").match(/^(\d{1,2}):(\d{2})/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : Infinity;
+      };
+      /* 统一给每条记录贴一份「显示用」的副本：类型名 / 所属分组 / 类型色。
+         按时间、按类型两种布局都从这里取叶子节点的字段，原始记录不被改动。 */
+      const decorate = (r) => {
+        const rawType = String((r && r.type) || "").trim();
+        const type = rawType || "未分类";
+        return Object.assign({}, r, {
+          _mapType: type,
+          _mapGroup: rawType ? this._calMapGroupOf(rawType) : "未分组",
+          _mapColor: this._colorOf(type) || DEFAULT_TYPE_COLOR,
+        });
+      };
+      const days = [];
+
+      byDate.forEach((list, dateKey) => {
+        const { minutes: dayMinutes } = this._statsTypeDurations(list);
+        const groupMap = new Map();
+        const groupOrder = [];
+        (this.data.typeGroups || []).forEach((g) => {
+          const name = String(g.name == null ? "" : g.name).trim() || "未分组";
+          if (!groupMap.has(name)) {
+            groupMap.set(name, {
+              name,
+              color: String(g.color || "").trim(),
+              types: new Map(),
+            });
+            groupOrder.push(name);
+          }
+        });
+        const ensureGroup = (name) => {
+          if (!groupMap.has(name)) {
+            groupMap.set(name, { name, color: "", types: new Map() });
+            groupOrder.push(name);
+          }
+          return groupMap.get(name);
+        };
+
+        list.forEach((raw) => {
+          /* 空类型单独归到「未分组」；不能拿显示名「未分类」去反查分组，
+             以免用户真的建了同名类型时被误当成空类型。这些都在 decorate 里定好。 */
+          const r = decorate(raw);
+          const type = r._mapType;
+          const groupName = r._mapGroup;
+          const group = ensureGroup(groupName);
+          let node = group.types.get(type);
+          if (!node) {
+            node = {
+              name: type,
+              groupName,
+              key: this._calMapTypeKey(dateKey, groupName, type),
+              color: r._mapColor,
+              count: 0,
+              minutes: 0,
+              records: [],
+            };
+            group.types.set(type, node);
+          }
+          node.count += 1;
+          node.records.push(r);
+        });
+
+        const groups = [];
+        groupOrder.forEach((name) => {
+          const g = groupMap.get(name);
+          const types = Array.from(g.types.values());
+          if (!types.length) return;
+          types.forEach((t) => {
+            t.minutes = dayMinutes.get(t.name) || 0;
+            t.records.sort((a, b) => {
+              const ta = String((a && a.time) || "");
+              const tb = String((b && b.time) || "");
+              return ta.localeCompare(tb, "zh-Hans-CN");
+            });
+          });
+          types.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+          groups.push({
+            name: g.name,
+            /* 组色没配就跟随组里最大的类型，连线不会变成一片灰 */
+            color: g.color || (types[0] && types[0].color) || DEFAULT_TYPE_COLOR,
+            count: types.reduce((n, t) => n + t.count, 0),
+            minutes: types.reduce((n, t) => n + t.minutes, 0),
+            types,
+            /* 只有一个类型且与分组同名：这一层只是重复，不再多画一颗节点 */
+            collapsed: types.length === 1 && types[0].name === g.name,
+          });
+        });
+        groups.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        const allTypes = [];
+        groups.forEach((g) => g.types.forEach((t) => allTypes.push(t)));
+        allTypes.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        /* 按时间排列的同一批记录：不分组、不重排类型，严格按当天时间先后；
+           没有时间的记录排在最后。默认图谱直接读这一份，像当天的时间轴。 */
+        const entries = list
+          .slice()
+          .sort((a, b) => {
+            const ta = minuteOf(a);
+            const tb = minuteOf(b);
+            return ta === tb ? 0 : ta - tb;
+          })
+          .map(decorate);
+        const [y, m, d] = dateKey.split("-").map((x) => parseInt(x, 10));
+        const dateObj = new Date(y, m - 1, d);
+        days.push({
+          key: dateKey,
+          day: d,
+          weekday: weekdays[dateObj.getDay()],
+          count: list.length,
+          minutes: Array.from(dayMinutes.values()).reduce((n, v) => n + v, 0),
+          groups,
+          types: allTypes,
+          entries,
+        });
+      });
+      days.sort((a, b) => b.key.localeCompare(a.key));
+      return days;
+    }
+
+    /* 图谱的 HTML：月 → 日期 → 分组（可省）/ 类型 → 记录。
+       用 CSS 分层而不是 SVG 曲线图：节点要保留点击跳原文、右键修改、任务打勾，
+       CSS 布局也能跟着思源标签页宽度自适应。日期层默认收起，只有一条枝先展开；
+       同名的「分组 → 类型」会合并，避免「固定 → 固定」这种重复节点。 */
     _buildCalendarMapHtml() {
       const win = this._calMapWindow();
+      const winKey = `${win.year}-${pad2(win.month + 1)}`;
+      /* 换月后，上个月选中的某一天要清掉，否则整页会被筛成空。 */
+      if (
+        this._calTabMapDateKey &&
+        this._calTabMapDateKey.slice(0, 7) !== winKey
+      ) {
+        this._calTabMapDateKey = "";
+      }
+      /* 自定义日期区间只服务当前这一个月：换月后清掉区间，
+         关键词 / 时段 / 任务状态这几项跨月仍然有效。 */
+      const custom = this._calMapCustom();
+      const rangeStale =
+        (custom.rangeFrom && custom.rangeFrom.slice(0, 7) !== winKey) ||
+        (custom.rangeTo && custom.rangeTo.slice(0, 7) !== winKey);
+      if (rangeStale) {
+        custom.rangeFrom = "";
+        custom.rangeTo = "";
+      }
+      if (custom.rangeFrom && custom.rangeTo && custom.rangeFrom > custom.rangeTo) {
+        const swap = custom.rangeFrom;
+        custom.rangeFrom = custom.rangeTo;
+        custom.rangeTo = swap;
+      }
       const tree = this._calMapTree();
+      const layout = this._calTabMapLayout === "time" ? "time" : "type";
       const unit = this._calUnit();
-      const total = tree.reduce((n, g) => n + g.count, 0);
-      const totalMin = tree.reduce((n, g) => n + g.minutes, 0);
-      const expanded =
-        this._calTabMapExpanded instanceof Set
-          ? this._calTabMapExpanded
-          : new Set();
+      const shortUnit = unit.replace(/(记录|文档)$/, "");
+      const total = tree.reduce((n, d) => n + d.count, 0);
+      const totalMin = tree.reduce((n, d) => n + d.minutes, 0);
+      if (!(this._calTabMapExpanded instanceof Set)) {
+        this._calTabMapExpanded = new Set();
+      }
+      const expanded = this._calTabMapExpanded;
+      /* 每个新月份默认展开最近一天，打开就有内容；同一月里用户收起后不抢开。 */
+      if (this._calTabMapSeenMonth !== winKey && tree.length) {
+        expanded.add("day:" + tree[0].key);
+        this._calTabMapSeenMonth = winKey;
+      }
+
+      const selectedDate = this._calTabMapDateKey || "";
+      const pickedTypes =
+        this._calTabTypeFilter instanceof Set ? this._calTabTypeFilter : new Set();
+      const taskTypesAvailable =
+        this._taskTypes().length > 0 && this._calSource() !== "docs";
+      const taskOnly =
+        !!this._calTabTaskOnly && taskTypesAvailable;
+      /* 自定义条件的生效值：关键词去首尾空白后判断；时段 / 状态只认合法值。 */
+      const customKw = String(custom.kw || "").trim();
+      const periodDef =
+        CAL_MAP_PERIODS.find((p) => p.value === custom.period) || null;
+      const statusKey =
+        taskTypesAvailable &&
+        (custom.status === "done" || custom.status === "todo")
+          ? custom.status
+          : "";
+      const rangeFrom = custom.rangeFrom || "";
+      const rangeTo = custom.rangeTo || "";
+      const rangeActive = !!(rangeFrom || rangeTo);
+      const customCount =
+        (customKw ? 1 : 0) +
+        (periodDef ? 1 : 0) +
+        (statusKey ? 1 : 0) +
+        (rangeActive ? 1 : 0);
+      const customActive = customCount > 0;
+      const filterActive =
+        !!selectedDate ||
+        pickedTypes.size > 0 ||
+        taskOnly ||
+        customActive;
+
+      /* 42 格日期底表与整月月历同源：农历、节气、节日都复用
+         _getLifelogCalendarSubtext() 与 Dock 月历那套格子样式，不再另造一套。
+         日期格与区间格都跳过单日、区间自身，统计其它筛选叠加后的每日条数；
+         相邻月的格子也分别取数，点一下就能跨月查看或直接选中那一天。 */
+      const monthGrid = this._calMonthGrid(new Date(win.year, win.month, 1));
+      const gridDays = monthGrid.days;
+      const todayKey = this._calKey(new Date());
+      const weekdayNames = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+      const weekdayHead = this._calWeekNames(monthGrid.weekStart);
+      const gridRecords = new Map();
+      const seenHeads = new Set();
+      gridDays.forEach((cell) => {
+        const head = cell.key.slice(0, 7);
+        if (seenHeads.has(head)) return;
+        seenHeads.add(head);
+        const [headYear, headMonth] = head.split("-").map(Number);
+        const list = this._calMapRecords({
+          includeDate: false,
+          includeRange: false,
+          anchor: new Date(headYear, headMonth - 1, 1),
+        });
+        list.forEach((record) => {
+          if (!gridRecords.has(record.date)) {
+            gridRecords.set(record.date, []);
+          }
+          gridRecords.get(record.date).push(record);
+        });
+      });
+      const dateSource = [];
+      const dateCounts = new Map();
+      gridDays.forEach((cell) => {
+        if (!cell.inMonth) return;
+        const list = gridRecords.get(cell.key) || [];
+        list.forEach((record) => dateSource.push(record));
+        if (list.length) dateCounts.set(cell.key, list.length);
+      });
+      const dateOptions = gridDays
+        .filter((cell) => cell.inMonth && dateCounts.has(cell.key))
+        .map((cell) => {
+          const parts = cell.key.split("-").map((x) => parseInt(x, 10));
+          const weekday =
+            weekdayNames[new Date(parts[0], parts[1] - 1, parts[2]).getDay()];
+          return {
+            key: cell.key,
+            year: parts[0],
+            month: parts[1],
+            day: parts[2],
+            weekday,
+            label: `${parts[1]}/${pad2(parts[2])}`,
+            count: dateCounts.get(cell.key) || 0,
+          };
+        });
+      const pickedDate = dateOptions.find((o) => o.key === selectedDate) || null;
+      const dateButtonLabel = selectedDate
+        ? pickedDate
+          ? `${pickedDate.label} ${pickedDate.weekday}`
+          : selectedDate.slice(5).replace("-", "/")
+        : `${win.month + 1}月全月`;
+      const dateButtonMeta = selectedDate
+        ? `${pickedDate ? pickedDate.count : 0}${shortUnit}`
+        : `${dateOptions.length} 天`;
+      const dotsFor = (records) =>
+        records
+          .slice(0, 3)
+          .map((record) => {
+            const type = String((record && record.type) || "").trim();
+            const color =
+              safeColor(this._colorOf(type)) || DEFAULT_TYPE_COLOR;
+            return `<span class="north-lifelog-cal-dot" style="--tt-dot:${color}"></span>`;
+          })
+          .join("");
+      const subClassFor = (sub) =>
+        "north-lifelog-cal-sub" +
+        (sub.festival ? " is-festival" : "") +
+        (sub.kind ? " kind-" + sub.kind : "");
+      let dateCellsHtml = "";
+      let rangeCellsHtml = "";
+      gridDays.forEach((cell) => {
+        const dayRecords = gridRecords.get(cell.key) || [];
+        const count = dayRecords.length;
+        const dateObj = cell.date;
+        const weekday = weekdayNames[dateObj.getDay()];
+        const baseCls = [
+          "north-caltab-map-calday",
+          "north-lifelog-cal-day",
+          cell.inMonth ? "" : "other-month is-outside",
+          cell.weekend ? "weekend" : "",
+          cell.key === todayKey ? "today" : "",
+          count ? "" : "is-empty",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const dayTitle = `${dateObj.getFullYear()}年${
+          dateObj.getMonth() + 1
+        }月${dateObj.getDate()}日 ${weekday}${
+          cell.sub.text ? ` · ${cell.sub.text}` : ""
+        }`;
+
+        const on = selectedDate === cell.key;
+        const dayCls = [baseCls, on ? "on" : ""].filter(Boolean).join(" ");
+        const dayTip = `${dayTitle} · ${
+          count ? `${count}${shortUnit}` : "没有记录"
+        }`;
+        dateCellsHtml += `<button class="${dayCls}" type="button" role="menuitemradio"
+            aria-checked="${on}" data-caltab-map-date="${cell.key}"
+            data-tip="${escapeHtml(dayTip)}"${
+          count || on ? "" : " disabled"
+        }>
+            <span class="north-lifelog-cal-num">${dateObj.getDate()}</span>
+            <span class="${subClassFor(cell.sub)}">${escapeHtml(
+          cell.sub.text || ""
+        )}</span>
+            <span class="north-lifelog-cal-dots">${dotsFor(dayRecords)}</span>
+            <span class="north-caltab-map-calcount">${
+              count ? `${count}${shortUnit}` : "—"
+            }</span>
+        </button>`;
+
+        const isStart = cell.key === rangeFrom;
+        const isEnd = !!rangeTo && cell.key === rangeTo;
+        const inRange =
+          !!rangeFrom &&
+          (rangeTo
+            ? cell.key >= rangeFrom && cell.key <= rangeTo
+            : cell.key === rangeFrom);
+        const rangeCls = [
+          baseCls,
+          "north-caltab-map-rangecal",
+          inRange ? "is-inrange" : "",
+          isStart ? "is-range-start" : "",
+          isEnd ? "is-range-end" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const rangeTip = `${dayTitle} · ${
+          count ? `${count}${shortUnit}` : "没有记录"
+        }`;
+        rangeCellsHtml += `<button class="${rangeCls}" type="button"
+            data-caltab-map-range="${cell.key}" data-tip="${escapeHtml(
+          rangeTip
+        )}" aria-pressed="${inRange}">
+            <span class="north-lifelog-cal-num">${dateObj.getDate()}</span>
+            <span class="${subClassFor(cell.sub)}">${escapeHtml(
+          cell.sub.text || ""
+        )}</span>
+            <span class="north-lifelog-cal-dots">${dotsFor(dayRecords)}</span>
+            <span class="north-caltab-map-calcount">${
+              count ? `${count}${shortUnit}` : "·"
+            }</span>
+        </button>`;
+      });
+      const shortMD = (key) => `${Number(key.slice(5, 7))}/${key.slice(8, 10)}`;
+      const rangeLabel =
+        rangeFrom && rangeTo
+          ? rangeFrom === rangeTo
+            ? `${shortMD(rangeFrom)} 单日`
+            : `${shortMD(rangeFrom)} – ${shortMD(rangeTo)}`
+          : rangeFrom
+          ? `从 ${shortMD(rangeFrom)} 起`
+          : rangeTo
+          ? `到 ${shortMD(rangeTo)} 止`
+          : "不限";
+
+      /* 类型选项：类型名取整月（不受日期 / 自定义条件收窄），条数跟着
+         已选日期与自定义条件走；这样换条件时类型清单不会越筛越少。 */
+      const typeBase = this._calMapRecords({
+        includeType: false,
+        includeDate: false,
+        includeCustom: false,
+      });
+      const typeCountSource = this._calMapRecords({ includeType: false });
+      const typeCounts = new Map();
+      typeCountSource.forEach((r) => {
+        const name = String((r && r.type) || "").trim();
+        if (name) typeCounts.set(name, (typeCounts.get(name) || 0) + 1);
+      });
+      const typeNames = new Set();
+      typeBase.forEach((r) => {
+        const name = String((r && r.type) || "").trim();
+        if (name) typeNames.add(name);
+      });
+      const typeOptions = Array.from(typeNames)
+        .map((name) => ({
+          name,
+          count: typeCounts.get(name) || 0,
+          color: this._colorOf(name) || DEFAULT_TYPE_COLOR,
+        }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      const pickedTypeNames = typeOptions
+        .filter((o) => pickedTypes.has(o.name))
+        .map((o) => o.name);
+      const pickedCount = pickedTypes.size;
+      const typeButtonLabel =
+        pickedCount === 0
+          ? "全部类型"
+          : pickedCount === 1
+          ? pickedTypeNames[0] || Array.from(pickedTypes)[0] || "已选类型"
+          : `已选 ${pickedCount} 类`;
+      const typeButtonMeta =
+        pickedCount === 0
+          ? `${typeOptions.length} 类`
+          : `${pickedCount}/${typeOptions.length}`;
+
+      const mapMenu =
+        this._calTabMapMenu === "date" ||
+        this._calTabMapMenu === "type" ||
+        this._calTabMapMenu === "custom"
+          ? this._calTabMapMenu
+          : "";
+      const dateMenuOpen = mapMenu === "date";
+      const typeMenuOpen = mapMenu === "type";
+      const customMenuOpen = mapMenu === "custom";
+      const pickerYear = this._calMapPickYear();
+      const datePickerOpen = dateMenuOpen && !!pickerYear;
+      const customPickerOpen = customMenuOpen && !!pickerYear;
+      const dropChev =
+        '<svg class="north-caltab-map-dropchev" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const funnelIcon =
+        '<svg class="north-caltab-map-filtericon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 5h16l-6 7v5.5l-4 2V12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+      const typeOptionHtml = typeOptions
+        .map((o) => {
+          const on = pickedTypes.has(o.name);
+          return `<button class="north-caltab-map-opt north-caltab-map-typeopt${
+            on ? " on" : ""
+          }" type="button" role="menuitemcheckbox" aria-checked="${on}" data-caltab-map-tfilter="${escapeHtml(
+            o.name
+          )}" style="--tt-c:${o.color}" data-tip="${escapeHtml(
+            o.name
+          )} · ${o.count}${shortUnit}">
+              <i class="north-caltab-map-optdot"></i>
+              <span class="north-caltab-map-optname">${escapeHtml(o.name)}</span>
+              <em class="north-caltab-map-optmeta">${o.count}${shortUnit}</em>
+              <span class="north-caltab-map-optcheck"></span>
+          </button>`;
+        })
+        .join("");
+      const weekHeadHtml = weekdayHead
+        .map(
+          (n) =>
+            `<span class="north-lifelog-calendar-weekday-header">${escapeHtml(
+              n
+            )}</span>`
+        )
+        .join("");
+      const periodChipsHtml = [
+        `<button class="north-caltab-map-fchip${
+          periodDef ? "" : " on"
+        }" type="button" data-caltab-map-period="" data-tip="全天不限时段">全天</button>`,
+      ]
+        .concat(
+          CAL_MAP_PERIODS.map(
+            (p) =>
+              `<button class="north-caltab-map-fchip${
+                periodDef && periodDef.value === p.value ? " on" : ""
+              }" type="button" data-caltab-map-period="${p.value}" data-tip="${escapeHtml(
+                `${p.label} ${p.time}`
+              )}">${p.label}</button>`
+          )
+        )
+        .join("");
+      const statusChipsHtml = taskTypesAvailable
+        ? [
+            ["", "全部", "不限任务完成状态"],
+            ["todo", "待完成", "只看任务类型里还没完成的记录"],
+            ["done", "已完成", "只看任务类型里已经完成的记录"],
+          ]
+            .map(
+              ([value, label, tip]) =>
+                `<button class="north-caltab-map-fchip${
+                  statusKey === value ? " on" : ""
+                }" type="button" data-caltab-map-status="${value}" data-tip="${tip}">${label}</button>`
+            )
+            .join("")
+        : "";
+      const rangeHint =
+        rangeFrom && !rangeTo
+          ? `已选开始日 ${shortMD(rangeFrom)}，再点一天作为结束日`
+          : rangeActive
+          ? `已选 ${rangeLabel}；再点任意一天可重新选择区间`
+          : "先点开始日，再点结束日；只点一天就是单日。";
+      const statusHint =
+        statusKey === "done"
+          ? "只看已勾完成的任务记录"
+          : statusKey === "todo"
+          ? "只看还没完成的任务记录"
+          : "全部记录（不限完成状态）";
+
+      const filterHtml = `<div class="north-caltab-map-filters">
+          <div class="north-caltab-map-filterctl">
+              <span class="north-caltab-map-filterlabel">日期</span>
+              <div class="north-caltab-map-drop${dateMenuOpen ? " open" : ""}">
+                  <button class="north-caltab-map-dropbtn${
+                    selectedDate ? " is-active" : ""
+                  }${dateMenuOpen ? " open" : ""}" type="button"
+                      data-caltab-map-menu="date" aria-haspopup="dialog"
+                      aria-expanded="${dateMenuOpen}" data-tip="按日期筛选">
+                      <span class="north-caltab-map-dropvalue">${escapeHtml(
+                        dateButtonLabel
+                      )}</span>
+                      <em class="north-caltab-map-dropmeta">${escapeHtml(
+                        dateButtonMeta
+                      )}</em>
+                      ${dropChev}
+                  </button>
+                  <div class="north-caltab-map-menu north-caltab-map-datemenu${
+                    dateMenuOpen ? " open" : ""
+                  }" role="dialog" aria-label="按月份和日期筛选">
+                      <div class="north-caltab-map-menuhead">
+                          <span class="north-caltab-map-menutitle">按日期筛选</span>
+                          <span class="north-caltab-map-menusub">${
+                            dateOptions.length
+                          } 天有记录</span>
+                      </div>
+                      ${this._calMapMonthBarHtml(win, dateMenuOpen)}
+                      ${
+                        datePickerOpen
+                          ? this._calMapMonthPickerHtml()
+                          : `<div class="north-caltab-map-datecal">
+                          <button class="north-caltab-map-opt north-caltab-map-allopt north-caltab-map-monthall${
+                            selectedDate ? "" : " on"
+                          }" type="button" role="menuitemradio"
+                              aria-checked="${!selectedDate}"
+                              data-caltab-map-date="">
+                              <span class="north-caltab-map-monthalltext">
+                                  <span class="north-caltab-map-monthalllabel">全月</span>
+                                  <span class="north-caltab-map-monthallmeta">${
+                                    dateSource.length
+                                  }${shortUnit} · ${
+                                    dateOptions.length
+                                  } 天有记录</span>
+                              </span>
+                              <span class="north-caltab-map-optcheck"></span>
+                          </button>
+                          <div class="north-lifelog-calendar-weekday-row">${weekHeadHtml}</div>
+                          <div class="north-lifelog-cal-grid north-caltab-map-calgrid42">${dateCellsHtml}</div>
+                      </div>
+                      <div class="north-caltab-map-menufoot">点上方年月可切年份和月份；点有记录的日期只看当天，点「全月」回到整月。</div>`
+                      }
+                  </div>
+              </div>
+          </div>
+          <div class="north-caltab-map-filterctl">
+              <span class="north-caltab-map-filterlabel">类型</span>
+              <div class="north-caltab-map-drop${typeMenuOpen ? " open" : ""}">
+                  <button class="north-caltab-map-dropbtn${
+                    pickedCount ? " is-active" : ""
+                  }${typeMenuOpen ? " open" : ""}" type="button"
+                      data-caltab-map-menu="type" aria-haspopup="menu"
+                      aria-expanded="${typeMenuOpen}" data-tip="按类型筛选（可多选）">
+                      <span class="north-caltab-map-dropvalue">${escapeHtml(
+                        typeButtonLabel
+                      )}</span>
+                      <em class="north-caltab-map-dropmeta">${escapeHtml(
+                        typeButtonMeta
+                      )}</em>
+                      ${dropChev}
+                  </button>
+                  <div class="north-caltab-map-menu north-caltab-map-typemenu${
+                    typeMenuOpen ? " open" : ""
+                  }" role="menu" aria-label="按类型筛选">
+                      <div class="north-caltab-map-menuhead">
+                          <span class="north-caltab-map-menutitle">按类型筛选</span>
+                          <span class="north-caltab-map-menuheadside">
+                              <span class="north-caltab-map-menusub">${
+                                pickedCount
+                                  ? `已选 ${pickedCount} / ${typeOptions.length} 类`
+                                  : `${typeOptions.length} 类`
+                              }</span>
+                              ${
+                                pickedCount
+                                  ? `<button class="north-caltab-map-menureset" type="button" data-caltab-map-tfilter="">清除</button>`
+                                  : ""
+                              }
+                          </span>
+                      </div>
+                      <div class="north-caltab-map-options north-caltab-map-typeoptions">
+                          ${typeOptionHtml}
+                      </div>
+                      <div class="north-caltab-map-menufoot">可多选，选中的类型会叠加；再点一次取消。</div>
+                  </div>
+              </div>
+          </div>
+          <div class="north-caltab-map-filterctl">
+              <div class="north-caltab-map-drop${customMenuOpen ? " open" : ""}">
+                  <button class="north-caltab-map-dropbtn north-caltab-map-custombtn${
+                    customActive ? " is-active" : ""
+                  }${customMenuOpen ? " open" : ""}" type="button"
+                      data-caltab-map-menu="custom" aria-haspopup="dialog"
+                      aria-expanded="${customMenuOpen}"
+                      data-tip="自定义筛选：日期区间、关键词、时段、任务状态">
+                      ${funnelIcon}
+                      <span class="north-caltab-map-dropvalue">自定义筛选</span>
+                      <em class="north-caltab-map-dropmeta">${
+                        customActive ? `${customCount} 项` : "不限"
+                      }</em>
+                      ${dropChev}
+                  </button>
+                  <div class="north-caltab-map-menu north-caltab-map-custommenu${
+                    customMenuOpen ? " open" : ""
+                  }" role="dialog" aria-label="自定义筛选">
+                      <div class="north-caltab-map-menuhead">
+                          <span class="north-caltab-map-menutitle">自定义筛选</span>
+                          <span class="north-caltab-map-menuheadside">
+                              <span class="north-caltab-map-menusub">${
+                                customActive
+                                  ? `已生效 ${customCount} 项`
+                                  : "按需组合条件"
+                              }</span>
+                              ${
+                                customActive
+                                  ? `<button class="north-caltab-map-menureset" type="button" data-caltab-map-custom-clear>清空</button>`
+                                  : ""
+                              }
+                          </span>
+                      </div>
+                      <div class="north-caltab-map-custombody">
+                          <section class="north-caltab-map-customsec north-caltab-map-rangesec">
+                              <div class="north-caltab-map-sechead">
+                                  <span class="north-caltab-map-sectitle">日期范围</span>
+                                  <span class="north-caltab-map-secmeta">${escapeHtml(
+                                    rangeLabel
+                                  )}</span>
+                                  ${
+                                    rangeActive
+                                      ? `<button class="north-caltab-map-seclink" type="button" data-caltab-map-custom-reset="range">不限</button>`
+                                      : ""
+                                  }
+                              </div>
+                              ${this._calMapMonthBarHtml(
+                                win,
+                                customMenuOpen
+                              )}
+                              ${
+                                customPickerOpen
+                                  ? this._calMapMonthPickerHtml()
+                                  : `<div class="north-caltab-map-rangecal">
+                                  <div class="north-lifelog-calendar-weekday-row">${weekHeadHtml}</div>
+                                  <div class="north-lifelog-cal-grid north-caltab-map-rangegrid42">${rangeCellsHtml}</div>
+                              </div>
+                              <div class="north-caltab-map-rangehint">${escapeHtml(
+                                rangeHint
+                              )}</div>`
+                              }
+                          </section>
+                          <div class="north-caltab-map-customside">
+                              <section class="north-caltab-map-customsec">
+                                  <div class="north-caltab-map-sechead">
+                                      <span class="north-caltab-map-sectitle">关键词</span>
+                                      <span class="north-caltab-map-secmeta">${
+                                        customKw ? "内容包含" : "不限"
+                                      }</span>
+                                  </div>
+                                  <div class="north-caltab-map-kwbox">
+                                      <input class="north-caltab-map-kwinput" type="text"
+                                          maxlength="60" autocomplete="off"
+                                          value="${escapeHtml(String(custom.kw || ""))}"
+                                          placeholder="输入关键词，筛选记录内容"
+                                          data-caltab-map-custom-kw />
+                                      ${
+                                        customKw
+                                          ? `<button class="north-caltab-map-kwclear" type="button" data-caltab-map-custom-kwclear aria-label="清空关键词" data-tip="清空关键词"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>`
+                                          : ""
+                                      }
+                                  </div>
+                              </section>
+                              <section class="north-caltab-map-customsec">
+                                  <div class="north-caltab-map-sechead">
+                                      <span class="north-caltab-map-sectitle">时段</span>
+                                      <span class="north-caltab-map-secmeta">${
+                                        periodDef
+                                          ? `${periodDef.label} ${periodDef.time}`
+                                          : "全天不限时段"
+                                      }</span>
+                                  </div>
+                                  <div class="north-caltab-map-fchips">${periodChipsHtml}</div>
+                              </section>
+                              ${
+                                taskTypesAvailable
+                                  ? `<section class="north-caltab-map-customsec">
+                                      <div class="north-caltab-map-sechead">
+                                          <span class="north-caltab-map-sectitle">任务状态</span>
+                                          <span class="north-caltab-map-secmeta">${statusHint}</span>
+                                      </div>
+                                      <div class="north-caltab-map-fchips">${statusChipsHtml}</div>
+                                  </section>`
+                                  : `<div class="north-caltab-map-customnote">配置任务类型后，可在这里筛选「待完成 / 已完成」的记录。</div>`
+                              }
+                              <div class="north-caltab-map-customtip">自定义条件与上方日期、类型筛选同时生效，结果会实时叠加。</div>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+          </div>
+          <span class="north-caltab-map-result${
+            filterActive ? " is-active" : ""
+          }">当前显示 <b>${total}</b> ${escapeHtml(unit)}${
+            filterActive ? " · 已筛选" : ""
+          }</span>
+          ${
+            filterActive
+              ? `<button class="north-caltab-map-clear" type="button" data-caltab-map-clear>重置筛选</button>`
+              : ""
+          }
+      </div>`;
 
       if (!total) {
-        const constrained =
-          this._calTabTypeFilter.size > 0 || !!this._calTabTaskOnly;
-        /* 文档数据源没有「类型」这个概念，记录上的 type 都是空的。
-           这时说「按类型展开」会让人以为是插件坏了，单独给一句说明。 */
         const docsEmpty = this._calSource() === "docs";
+        const noRecordsAtAll =
+          this._calMapRecords({
+            includeDate: false,
+            includeType: false,
+            includeTask: false,
+            includeCustom: false,
+          }).length === 0;
+        const title = docsEmpty
+          ? "图谱需要「记录」数据源"
+          : !noRecordsAtAll && filterActive
+          ? "当前筛选没有匹配的记录"
+          : "这个月还没有记录";
+        const desc = docsEmpty
+          ? "当前日历数据源是「创建的文档」，文档没有类型，图谱展不出枝干。去「设置 → 日历」把数据源切回「记录」即可。"
+          : !noRecordsAtAll && filterActive
+          ? "调一下日期、类型或自定义条件，或者点上面的「重置筛选」看整月。"
+          : "按「时间 类型：内容」记下第一条，这里就会长出一张按日期展开的图谱。";
         return `<div class="north-caltab-map">
+            ${docsEmpty ? "" : filterHtml}
             <div class="north-caltab-map-empty">
-                <div class="north-caltab-map-empty-title">${
-                  docsEmpty
-                    ? "图谱需要「记录」数据源"
-                    : constrained
-                    ? "这个月没有匹配的记录"
-                    : "这个月还没有记录"
-                }</div>
-                <div class="north-caltab-map-empty-desc">${
-                  docsEmpty
-                    ? "当前日历数据源是「创建的文档」，文档没有类型，图谱展不出枝干。去「设置 → 日历」把数据源切回「记录」即可。"
-                    : constrained
-                    ? "当前开着类型筛选或「只看任务」，换个筛选条件再看看。"
-                    : "按「时间 类型：内容」记下第一条，这里就会长出一张按类型展开的图谱。"
-                }</div>
+                <div class="north-caltab-map-empty-title">${title}</div>
+                <div class="north-caltab-map-empty-desc">${desc}</div>
             </div>
         </div>`;
       }
 
-      /* 连线宽度按「这条枝占当月总量的比例」给 1~4px：
-         全按条数线性放大会让一条 80% 的线粗得像个色块，
-         全用 1px 又看不出主次。开方压一下，视觉上仍有明显层次。 */
+      /* 连线宽度按占比开方压到 1~4px，既能看出主次，又不会粗成色块。 */
       const lineW = (count) => {
         const p = total > 0 ? count / total : 0;
         return (1 + Math.sqrt(p) * 3).toFixed(2);
       };
+      const maxDayCount = Math.max(1, ...tree.map((d) => d.count));
+      const typeSet = new Set();
 
-      const groupHtml = tree
-        .map((g) => {
-          const typeHtml = g.types
-            .map((t) => {
-              const open = expanded.has(t.name);
-              const recordsHtml = open
-                ? `<div class="north-caltab-map-records">${t.records
-                    .map((r) => {
-                      const isTask = this._isTaskRecord(r);
-                      const done = !!(r && r.done);
-                      const hint = this._iconHint(r);
-                      const tip = `${r.time || ""} ${r.type || ""}：${this._brToSpace(
-                        r.content
-                      )}${hint ? ` (${hint})` : ""}`.trim();
-                      return `<div class="north-caltab-map-record${
-                        isTask ? " is-task" : ""
-                      }${done ? " is-done" : ""}" data-cal-id="${escapeHtml(
-                        r.id || ""
-                      )}" data-tip="${escapeHtml(tip)}">
-                          <span class="north-caltab-map-recordtime">${escapeHtml(
-                            r.time || ""
-                          )}</span>
-                          <span class="north-caltab-map-recordtext">${escapeHtml(
-                            this._brToSpace(r.content || "")
-                          )}</span>
-                          ${done ? this._taskDoneBadge() : ""}
-                      </div>`;
-                    })
-                    .join("")}</div>`
-                : "";
-              return `<div class="north-caltab-map-type${open ? " open" : ""}" style="--tt-c:${t.color}">
-                  <button class="north-caltab-map-typenode" type="button" data-caltab-map-type="${escapeHtml(
-                    t.name
-                  )}" data-tip="${
-                    open ? "收起记录" : "展开这个类型的记录"
-                  }">
-                      <span class="north-caltab-map-dot"></span>
-                      <span class="north-caltab-map-typename">${escapeHtml(
-                        t.name
-                      )}</span>
-                      <span class="north-caltab-map-count">${t.count}</span>
-                  </button>
-                  ${recordsHtml}
-              </div>`;
-            })
+      /* 记录叶子节点：两种布局共用同一颗「带类型色的圆角节点」。
+         按时间时节点里带类型小标签；按类型时父节点已经是类型，不再重复写。
+         仍然复用 data-cal-id 的点击行为（跳原文、右键修改、任务打勾）。 */
+      const leafHtml = (r) => {
+        const isTask = this._isTaskRecord(r);
+        const done = !!(r && r.done);
+        const hint = this._iconHint(r);
+        const tip = `${r.time || ""} ${r._mapType || ""}：${this._brToSpace(
+          r.content
+        )}${hint ? ` (${hint})` : ""}`.trim();
+        return `<div class="north-caltab-map-leaf${
+          isTask ? " is-task" : ""
+        }${done ? " is-done" : ""}" style="--tt-c:${
+          r._mapColor || DEFAULT_TYPE_COLOR
+        }" data-cal-id="${escapeHtml(r.id || "")}" data-tip="${escapeHtml(
+          tip
+        )}">
+            <span class="north-caltab-map-leaftime">${escapeHtml(
+              r.time || "--:--"
+            )}</span>
+            ${
+              layout === "time"
+                ? `<span class="north-caltab-map-leaftype">${escapeHtml(
+                    r._mapType || "未分类"
+                  )}</span>`
+                : ""
+            }
+            <span class="north-caltab-map-leaftext">${escapeHtml(
+              this._brToSpace(r.content || "")
+            )}</span>
+            ${done ? this._taskDoneBadge() : ""}
+        </div>`;
+      };
+
+      /* 思维导图的每一颗子节点都包一层 .north-caltab-map-branch：
+         父节点右侧的连线先到一条竖主干，再由主干分出短横线接到这里。
+         包一层是为了让展开后很高的子节点（比如带记录的类型）也能把
+         接入点稳定在自己的垂直中点，连线不会被长内容带偏。 */
+      const wrapBranch = (inner) =>
+        `<div class="north-caltab-map-branch">${inner}</div>`;
+
+      const typeHtml = (t) => {
+        const open = expanded.has(t.key);
+        const records = open
+          ? `<div class="north-caltab-map-kids north-caltab-map-reckids">${t.records
+              .map((r) => wrapBranch(leafHtml(r)))
+              .join("")}</div>`
+          : "";
+        return `<div class="north-caltab-map-type${
+          open ? " open" : ""
+        }" style="--tt-c:${t.color};--tt-w:${lineW(t.count)}px">
+            <button class="north-caltab-map-typenode" type="button"
+                data-caltab-map-toggle="${escapeHtml(t.key)}"
+                aria-expanded="${open}">
+                <span class="north-caltab-map-dot"></span>
+                <span class="north-caltab-map-typename">${escapeHtml(
+                  t.name
+                )}</span>
+                <span class="north-caltab-map-count">${t.count}</span>
+                ${
+                  t.minutes
+                    ? `<span class="north-caltab-map-duration">${this._fmtStatsDur(
+                        t.minutes
+                      )}</span>`
+                    : ""
+                }
+                <svg class="north-caltab-map-chev" viewBox="0 0 24 24"
+                    width="11" height="11" aria-hidden="true">
+                    <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round"></path>
+                </svg>
+            </button>
+            ${records}
+        </div>`;
+      };
+
+      const groupHtml = (g) => {
+        /* 只有一个同名类型的组直接并到日期下面，去掉重复的一层标签。 */
+        if (g.collapsed) {
+          return g.types.map((t) => wrapBranch(typeHtml(t))).join("");
+        }
+        /* 非拍平的分组本身也是日期的一颗子节点，必须和其它子节点一样
+           包进 branch：否则它右边的类型节点有连线，左边父节点的竖主干
+           却在分组这一行断掉，看起来就是「父节点没连上」。 */
+        return wrapBranch(`<div class="north-caltab-map-group"
+            style="--tt-g:${g.color};--tt-w:${lineW(g.count)}px">
+            <div class="north-caltab-map-groupnode">
+                <span class="north-caltab-map-groupdot"></span>
+                <span class="north-caltab-map-groupname">${escapeHtml(
+                  g.name
+                )}</span>
+                <span class="north-caltab-map-groupcount">${g.count}</span>
+                ${
+                  g.minutes
+                    ? `<span class="north-caltab-map-duration">${this._fmtStatsDur(
+                        g.minutes
+                      )}</span>`
+                    : ""
+                }
+            </div>
+            <div class="north-caltab-map-kids north-caltab-map-typekids">
+                ${g.types.map((t) => wrapBranch(typeHtml(t))).join("")}
+            </div>
+        </div>`);
+      };
+
+      const dayHtml = tree
+        .map((d) => {
+          const dayKey = "day:" + d.key;
+          const open = expanded.has(dayKey);
+          d.types.forEach((t) => typeSet.add(t.name));
+          const tags = d.types
+            .slice(0, 3)
+            .map(
+              (t) =>
+                `<span class="north-caltab-map-daytag"><i style="background:${
+                  t.color
+                }"></i>${escapeHtml(t.name)}<em>${t.count}</em></span>`
+            )
             .join("");
-          return `<div class="north-caltab-map-group" style="--tt-g:${g.color};--tt-w:${lineW(
-            g.count
-          )}px">
-              <div class="north-caltab-map-groupnode">
-                  <span class="north-caltab-map-groupname">${escapeHtml(
-                    g.name
-                  )}</span>
-                  <span class="north-caltab-map-groupcount">${g.count}</span>
-              </div>
-              <div class="north-caltab-map-types">${typeHtml}</div>
+          const more =
+            d.types.length > 3
+              ? `<span class="north-caltab-map-daymore">+${
+                  d.types.length - 3
+                }</span>`
+              : "";
+          const power = Math.max(
+            8,
+            Math.round((d.count / maxDayCount) * 100)
+          );
+          const bodyInner =
+            layout === "type"
+              ? d.groups.map(groupHtml).join("")
+              : d.entries.map((r) => wrapBranch(leafHtml(r))).join("");
+          const body = open
+            ? `<div class="north-caltab-map-kids north-caltab-map-daychildren">${bodyInner}</div>`
+            : "";
+          return `<div class="north-caltab-map-day${
+            open ? " open" : ""
+          }" style="--tt-w:${lineW(d.count)}px">
+              <button class="north-caltab-map-daynode" type="button"
+                  data-caltab-map-toggle="${escapeHtml(dayKey)}"
+                  aria-expanded="${open}">
+                  <span class="north-caltab-map-daydate">
+                      <span class="north-caltab-map-daynum">${pad2(d.day)}</span>
+                      <span class="north-caltab-map-dayweek">${d.weekday}</span>
+                  </span>
+                  <span class="north-caltab-map-daymain">
+                      <span class="north-caltab-map-daymeta">
+                          <b>${d.count}</b> ${shortUnit}
+                          ${
+                            d.minutes
+                              ? ` · ${this._fmtStatsDur(d.minutes)}`
+                              : ""
+                          }
+                      </span>
+                      <span class="north-caltab-map-daytags">${tags}${more}</span>
+                      <span class="north-caltab-map-daymeter"><i style="width:${power}%"></i></span>
+                  </span>
+                  <svg class="north-caltab-map-chev" viewBox="0 0 24 24"
+                      width="12" height="12" aria-hidden="true">
+                      <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round"
+                          stroke-linejoin="round"></path>
+                  </svg>
+              </button>
+              ${body}
           </div>`;
         })
+        .map((row) => wrapBranch(row))
         .join("");
 
-      const types = tree.reduce((n, g) => n + g.types.length, 0);
       return `<div class="north-caltab-map">
-          <div class="north-caltab-map-hint">点类型节点展开当月记录，再点收起 · 节点越大，这个月花在这类事上的次数越多</div>
+          ${filterHtml}
+          <div class="north-caltab-map-hint">
+              <span>${
+                layout === "type"
+                  ? "点日期向右展开当天 · 点类型向右展开记录节点"
+                  : "点日期向右展开当天 · 每条记录是一颗节点，按时间从上往下排"
+              }</span>
+              <div class="north-caltab-map-modes">
+                  <button class="north-caltab-map-mode${
+                    layout === "time" ? " on" : ""
+                  }" type="button" data-caltab-map-layout="time"
+                      data-tip="按当天记录的时间先后排列">按时间</button>
+                  <button class="north-caltab-map-mode${
+                    layout === "type" ? " on" : ""
+                  }" type="button" data-caltab-map-layout="type"
+                      data-tip="先按类型汇总，再展开记录">按类型</button>
+              </div>
+          </div>
           <div class="north-caltab-map-canvas">
               <div class="north-caltab-map-rootcol">
                   <div class="north-caltab-map-root">
-                      <span class="north-caltab-map-rootyear">${win.year}</span>
+                      <span class="north-caltab-map-rootyear">${win.year}年</span>
                       <span class="north-caltab-map-rootmonth">${
                         win.month + 1
                       }月</span>
                       <span class="north-caltab-map-rootmeta">${total} ${unit}</span>
-                      ${totalMin ? `<span class="north-caltab-map-rootmeta">${this._fmtStatsDur(totalMin)}</span>` : ""}
+                      <span class="north-caltab-map-rootmeta">${
+                        totalMin ? `${this._fmtStatsDur(totalMin)} · ` : ""
+                      }${tree.length} 天有记录</span>
                   </div>
-                  <div class="north-caltab-map-legend">${tree.length} 个分组 · ${types} 个类型</div>
+                  <div class="north-caltab-map-legend">${typeSet.size} 种类型 · 按最近日期排列</div>
               </div>
-              <div class="north-caltab-map-branches">${groupHtml}</div>
+              <div class="north-caltab-map-kids north-caltab-map-daykids">${dayHtml}</div>
           </div>
       </div>`;
     }
@@ -10393,9 +11505,10 @@
       );
     }
 
-    /* 关系图分列：layer(n) = 前置链上离「起点」有多远（没有前置 = 第 0 列）。
-       列内顺序先按习惯配置顺序铺，再按「前置们的平均行号」微调两轮 ——
-       连线交叉会明显少一些，而且顺序是确定的（同一份数据每次画出来一样）。 */
+    /* 关系图分层：layer(n) = 前置链上离「起点」有多远（没有前置 = 最上面第 0 层）。
+       同层顺序先按习惯配置顺序铺，再按「前置们的平均序号」微调两轮；
+       自上而下排布时，这个顺序让同一父节点分出的兄弟尽量挨在一起，
+       连线交叉更少，而且结果确定（同一份数据每次画出来一样）。 */
     _habitChainLayout(nodes, preOf) {
       const order = new Map(nodes.map((n, i) => [n, i]));
       const layerOf = new Map();
@@ -10555,36 +11668,120 @@
         }
       }
 
-      /* —— 分列 + 定位 —— */
+      /* —— 分层 + 定位（自上而下的国策树）——
+         第 0 层是根：没有前置的习惯，全部横排在最上面；
+         下一层按「前置节点的中心点」找位置，多个前置就取平均，
+         同一父节点分出来的兄弟围绕父节点左右展开。最后把整张图
+         平移到画布内，层级关系不会被左边的 zero 坐标挤偏。 */
       const { layerOf, cols } = this._habitChainLayout(types, preOf);
-      const colCount = cols.length;
-      const rowCount = cols.reduce((m, c) => Math.max(m, c.length), 1);
-      /* 跨列的连线（前置在很左、目标在很右）走顶部那条「走廊」，
-         免得横穿中间那些卡片。走廊每条占一个 9px 的档位。 */
-      let edgeCountLong = 0;
-      types.forEach((t) =>
-        preOf(t).forEach((p) => {
-          if ((layerOf.get(t) || 0) - (layerOf.get(p) || 0) > 1) edgeCountLong += 1;
-        })
-      );
-      const padX = 3;
-      /* 跨列连线走顶部走廊：每条占一个 10px 的档位，走廊与第一行卡片之间
-         再留 8px —— 挨太近看着像压着卡片 */
-      const padTop = edgeCountLong ? 12 + edgeCountLong * 10 : 4;
-      const padBottom = 4;
-      const width =
-        padX + colCount * CHAIN_CARD_W + (colCount - 1) * CHAIN_COL_GAP + padX;
+      /* 根层重排：把互相有前置关系的根放进同一片连通分支里，孤立的根
+         （计划、固这类没有下游的）集中放到最右边。否则两个本来相连的分支
+         中间夹着孤点，孩子只能远远地吊在父节点下面，国策树会显得松散。 */
+      const rootRow = cols[0] || [];
+      if (rootRow.length > 1) {
+        const comp = new Map(types.map((t) => [t, t]));
+        const findRoot = (x) => {
+          let r = x;
+          while (comp.get(r) !== r) r = comp.get(r);
+          while (comp.get(x) !== r) {
+            const next = comp.get(x);
+            comp.set(x, r);
+            x = next;
+          }
+          return r;
+        };
+        types.forEach((t) =>
+          preOf(t).forEach((p) => {
+            if (!comp.has(p)) return;
+            const a = findRoot(t);
+            const b = findRoot(p);
+            if (a !== b) comp.set(a, b);
+          })
+        );
+        const groups = new Map();
+        rootRow.forEach((r, i) => {
+          const key = findRoot(r);
+          if (!groups.has(key)) {
+            groups.set(key, { roots: [], first: i, linked: false });
+          }
+          groups.get(key).roots.push(r);
+        });
+        types.forEach((t) => {
+          if (rootRow.indexOf(t) >= 0) return;
+          const g = groups.get(findRoot(t));
+          if (g) g.linked = true;
+        });
+        cols[0] = Array.from(groups.values())
+          .sort(
+            (a, b) =>
+              Number(b.linked) - Number(a.linked) || a.first - b.first
+          )
+          .reduce((all, g) => all.concat(g.roots), []);
+      }
+      const layerCount = cols.length;
+      const padX = 6;
+      const padTop = 8;
+      const padBottom = 10;
+      const nodeStep = CHAIN_CARD_W + CHAIN_COL_GAP;
+      const centerOf = new Map();
+      cols.forEach((row) => {
+        const ranked = row
+          .map((t, idx) => {
+            const ps = preOf(t).filter((p) => centerOf.has(p));
+            const desired = ps.length
+              ? ps.reduce((sum, p) => sum + centerOf.get(p), 0) / ps.length
+              : idx * nodeStep + CHAIN_CARD_W / 2;
+            return { t, desired, idx };
+          })
+          .sort((a, b) => a.desired - b.desired || a.idx - b.idx);
+        /* 同父同位置的兄弟：围绕父节点中心向两边铺开，不在右边排成一长串 */
+        for (let i = 0; i < ranked.length; ) {
+          let j = i + 1;
+          while (j < ranked.length && Math.abs(ranked[j].desired - ranked[i].desired) < 1) j++;
+          const count = j - i;
+          if (count > 1) {
+            const base = ranked[i].desired;
+            for (let k = i; k < j; k++) {
+              ranked[k].desired = base + (k - i - (count - 1) / 2) * nodeStep;
+            }
+          }
+          i = j;
+        }
+        ranked.sort((a, b) => a.desired - b.desired || a.idx - b.idx);
+        let lastCenter = null;
+        ranked.forEach((item) => {
+          const c =
+            lastCenter == null
+              ? item.desired
+              : Math.max(item.desired, lastCenter + nodeStep);
+          centerOf.set(item.t, c);
+          lastCenter = c;
+        });
+      });
+      let minLeft = Infinity;
+      let maxRight = -Infinity;
+      centerOf.forEach((c) => {
+        minLeft = Math.min(minLeft, c - CHAIN_CARD_W / 2);
+        maxRight = Math.max(maxRight, c + CHAIN_CARD_W / 2);
+      });
+      if (!Number.isFinite(minLeft)) {
+        minLeft = 0;
+        maxRight = CHAIN_CARD_W;
+      }
+      const offsetX = padX - minLeft;
+      const baseWidth = padX + (maxRight - minLeft) + padX;
+      let width = baseWidth;
       const height =
         padTop +
-        rowCount * CHAIN_CARD_H +
-        (rowCount - 1) * CHAIN_ROW_GAP +
+        layerCount * CHAIN_CARD_H +
+        Math.max(0, layerCount - 1) * CHAIN_ROW_GAP +
         padBottom;
       const pos = new Map();
-      cols.forEach((col, li) => {
-        col.forEach((t, ri) => {
+      cols.forEach((row, li) => {
+        row.forEach((t) => {
           pos.set(t, {
-            x: padX + li * (CHAIN_CARD_W + CHAIN_COL_GAP),
-            y: padTop + ri * (CHAIN_CARD_H + CHAIN_ROW_GAP),
+            x: centerOf.get(t) + offsetX - CHAIN_CARD_W / 2,
+            y: padTop + li * (CHAIN_CARD_H + CHAIN_ROW_GAP),
           });
         });
       });
@@ -10681,13 +11878,12 @@
 
       /* —— 连线层 —— */
       const R = 9;
-      const corridorY = (lane) => 4 + lane * 10;
       /* 一张卡上可能挂着好几条边（「早睡」既靠喝水也靠冥想）。都落在
-         左边中点的话箭头会叠成一个疙瘩，所以沿卡片边缘**错开**：
+         同一点的话箭头会叠成一个疙瘩，所以沿卡片上 / 下边缘**错开**：
          左右各留 14px 余量，再按条数均分。 */
       const SPREAD = 14;
-      const spreadY = (card, i, n) => {
-        const c = card.y + CHAIN_CARD_H / 2;
+      const spreadX = (card, i, n) => {
+        const c = card.x + CHAIN_CARD_W / 2;
         if (n <= 1) return c;
         const step = Math.min(13, (SPREAD * 2) / (n - 1));
         return c + (i - (n - 1) / 2) * step;
@@ -10697,13 +11893,21 @@
       const inIdx = new Map();
       const outIdx = new Map();
       types.forEach((t) => {
-        const list = preOf(t).filter((p) => pos.has(p));
+        /* 入口序号按「前置节点从左到右」排：左边的父节点接左侧端口，
+           右边的父节点接右侧端口，两条线进同一个目标时不会在门口打结。 */
+        const list = preOf(t)
+          .filter((p) => pos.has(p))
+          .sort((a, b) => pos.get(a).x - pos.get(b).x);
         inIdx.set(t, list);
         list.forEach((p) => {
           if (!outIdx.has(p)) outIdx.set(p, []);
           outIdx.get(p).push(t);
         });
       });
+      /* 出口同理：一个习惯分给多个下游时，按下游从左到右分配端口。 */
+      outIdx.forEach((list) =>
+        list.sort((a, b) => pos.get(a).x - pos.get(b).x)
+      );
       types.forEach((t) => {
         const b = pos.get(t);
         if (!b) return;
@@ -10722,44 +11926,205 @@
           });
         });
       });
-      const pathOf = (a, b, lane, y1, y2) => {
-        const x1 = a.x + CHAIN_CARD_W;
-        const x2 = b.x;
-        /* 箭头本身占 6px，线画到箭头根部就收，别从箭尖里穿出来 */
-        const ax = x2 - 6;
-        if (!lane && (layerOf.get(b.type) || 0) - (layerOf.get(a.type) || 0) <= 1) {
-          if (Math.abs(y2 - y1) < R * 2) return `M ${x1} ${y1} H ${ax}`;
-          const xm = x1 + (x2 - x1) / 2;
-          const dir = y2 > y1 ? 1 : -1;
-          return `M ${x1} ${y1} H ${xm - R} Q ${xm} ${y1} ${xm} ${
-            y1 + dir * R
-          } V ${y2 - dir * R} Q ${xm} ${y2} ${xm + R} ${y2} H ${ax}`;
+      /* 圆角折线：给出一串拐点，自动在每个直角处倒一个 R 像素的小圆角。
+         直连、同列直落、就近通道、最右走廊四种走法都只需给拐点，
+         不用再各写一长串 SVG 命令，方向左右也不容易写反。 */
+      const fmtCoord = (v) => Math.round(v * 100) / 100;
+      const roundedPath = (points) => {
+        const pts = [];
+        points.forEach((p) => {
+          const last = pts[pts.length - 1];
+          if (
+            !last ||
+            Math.abs(last.x - p.x) > 0.01 ||
+            Math.abs(last.y - p.y) > 0.01
+          ) {
+            pts.push({ x: fmtCoord(p.x), y: fmtCoord(p.y) });
+          }
+        });
+        /* 共线的中间点没必要保留（同向直行合成一段） */
+        for (let i = pts.length - 2; i >= 1; i--) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          const c = pts[i + 1];
+          const cross =
+            (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+          if (Math.abs(cross) < 0.001) pts.splice(i, 1);
         }
-        const cy = corridorY(lane);
-        const xm1 = x1 + CHAIN_COL_GAP / 2;
-        const xm2 = x2 - CHAIN_COL_GAP / 2;
-        return `M ${x1} ${y1} H ${xm1 - R} Q ${xm1} ${y1} ${xm1} ${
-          y1 - R
-        } V ${cy + R} Q ${xm1} ${cy} ${xm1 + R} ${cy} H ${
-          xm2 - R
-        } Q ${xm2} ${cy} ${xm2} ${cy + R} V ${y2 - R} Q ${xm2} ${y2} ${
-          xm2 + R
-        } ${y2} H ${ax}`;
+        if (pts.length < 2) return "";
+        let d = `M ${pts[0].x} ${pts[0].y}`;
+        let lastX = pts[0].x;
+        let lastY = pts[0].y;
+        for (let i = 1; i < pts.length - 1; i++) {
+          const prev = pts[i - 1];
+          const cur = pts[i];
+          const next = pts[i + 1];
+          const inLen =
+            Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
+          const outLen =
+            Math.abs(next.x - cur.x) + Math.abs(next.y - cur.y);
+          const r = Math.min(R, inLen / 2, outLen / 2);
+          if (r < 0.01) {
+            if (Math.abs(cur.x - lastX) > 0.01 || Math.abs(cur.y - lastY) > 0.01) {
+              d += ` L ${cur.x} ${cur.y}`;
+              lastX = cur.x;
+              lastY = cur.y;
+            }
+            continue;
+          }
+          const bx = cur.x + ((prev.x - cur.x) * r) / inLen;
+          const by = cur.y + ((prev.y - cur.y) * r) / inLen;
+          const ax = cur.x + ((next.x - cur.x) * r) / outLen;
+          const ay = cur.y + ((next.y - cur.y) * r) / outLen;
+          const sx = fmtCoord(bx);
+          const sy = fmtCoord(by);
+          if (Math.abs(sx - lastX) > 0.01 || Math.abs(sy - lastY) > 0.01) {
+            d += ` L ${sx} ${sy}`;
+          }
+          const ex = fmtCoord(ax);
+          const ey = fmtCoord(ay);
+          d += ` Q ${cur.x} ${cur.y} ${ex} ${ey}`;
+          lastX = ex;
+          lastY = ey;
+        }
+        const tail = pts[pts.length - 1];
+        if (
+          Math.abs(tail.x - lastX) > 0.01 ||
+          Math.abs(tail.y - lastY) > 0.01
+        ) {
+          d += ` L ${tail.x} ${tail.y}`;
+        }
+        return d;
       };
-      let lane = 1;
+      const pathOf = (a, b, lane, x1, x2) => {
+        const y1 = a.y + CHAIN_CARD_H;
+        const y2 = b.y;
+        /* 箭头本身占 6px，线画到箭头根部就收，别从箭尖里穿出来 */
+        const ay = y2 - 6;
+        if (!lane) {
+          if (Math.abs(x2 - x1) < 1) {
+            return roundedPath([
+              { x: x1, y: y1 },
+              { x: x2, y: ay },
+            ]);
+          }
+          const midY = y1 + (y2 - y1) / 2;
+          return roundedPath([
+            { x: x1, y: y1 },
+            { x: x1, y: midY },
+            { x: x2, y: midY },
+            { x: x2, y: ay },
+          ]);
+        }
+        /* 跨层连线（隔了一层以上）：先落到本层下方的空档，再走一条
+           不穿过中间层卡片的竖向通道，最后从目标卡片上方进入。
+           通道就在父 / 子附近时只用拐两次，比绕整张图最右侧短得多。 */
+        const yOut = y1 + CHAIN_ROW_GAP / 2;
+        const yIn = y2 - CHAIN_ROW_GAP / 2;
+        if (Math.abs(lane - x1) < 0.5) {
+          return roundedPath([
+            { x: x1, y: y1 },
+            { x: lane, y: yIn },
+            { x: x2, y: yIn },
+            { x: x2, y: ay },
+          ]);
+        }
+        if (Math.abs(lane - x2) < 0.5) {
+          return roundedPath([
+            { x: x1, y: y1 },
+            { x: x1, y: yOut },
+            { x: lane, y: yOut },
+            { x: x2, y: ay },
+          ]);
+        }
+        return roundedPath([
+          { x: x1, y: y1 },
+          { x: x1, y: yOut },
+          { x: lane, y: yOut },
+          { x: lane, y: yIn },
+          { x: x2, y: yIn },
+          { x: x2, y: ay },
+        ]);
+      };
+      /* 跨层通道避让：只检查真正路过的中间层，卡片两侧各留 10px 余量。
+         候选通道来自父节点出口、子节点入口、每张中间卡片的左右外侧；
+         附近的几条边自动错开一个 CHAIN_LANE_GAP，不叠成一条。 */
+      const LANE_CLEARANCE = 10;
+      const laneBlocked = (x, fromLayer, toLayer) => {
+        for (let li = fromLayer + 1; li < toLayer; li++) {
+          const row = cols[li] || [];
+          for (let i = 0; i < row.length; i++) {
+            const p = pos.get(row[i]);
+            if (!p) continue;
+            if (
+              x > p.x - LANE_CLEARANCE &&
+              x < p.x + CHAIN_CARD_W + LANE_CLEARANCE
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      const usedLanes = [];
+      const pickLane = (x1, x2, fromLayer, toLayer) => {
+        const bases = [x1, x2];
+        for (let li = fromLayer + 1; li < toLayer; li++) {
+          (cols[li] || []).forEach((t) => {
+            const p = pos.get(t);
+            if (!p) return;
+            bases.push(p.x - LANE_CLEARANCE);
+            bases.push(p.x + CHAIN_CARD_W + LANE_CLEARANCE);
+          });
+        }
+        const candidates = [];
+        bases.forEach((base) => {
+          [0, -CHAIN_LANE_GAP, CHAIN_LANE_GAP].forEach((off) =>
+            candidates.push(base + off)
+          );
+        });
+        /* 最右外侧走廊兜底：万一父 / 子两侧全被中间层的卡片挡住，
+           仍然有一条绝不穿卡的通道，不会画出线从卡片里穿过去。 */
+        for (let k = 0; k < 24; k++) {
+          candidates.push(baseWidth + 10 + k * CHAIN_LANE_GAP);
+        }
+        let best = null;
+        candidates.forEach((x) => {
+          if (x < 2) return;
+          if (usedLanes.some((u) => Math.abs(u - x) < 4)) return;
+          if (laneBlocked(x, fromLayer, toLayer)) return;
+          const cost = Math.abs(x - x1) + Math.abs(x - x2);
+          if (!best || cost < best.cost || (cost === best.cost && x < best.x)) {
+            best = { x, cost };
+          }
+        });
+        if (best) {
+          usedLanes.push(best.x);
+          width = Math.max(width, best.x + padX + 2);
+          return best.x;
+        }
+        /* 理论上走不到：最右走廊永远在卡片之外。留一个安全退路。 */
+        const fallback = baseWidth + 16 + usedLanes.length * CHAIN_LANE_GAP;
+        usedLanes.push(fallback);
+        width = Math.max(width, fallback + padX + 2);
+        return fallback;
+      };
       let paths = "";
       edges.forEach((e) => {
         const a = pos.get(e.from);
         const b = pos.get(e.to);
         if (!a || !b) return;
-        const y1 = spreadY(a, e.outI, e.outN);
-        const y2 = spreadY(b, e.inI, e.inN);
+        const x1 = spreadX(a, e.outI, e.outN);
+        const x2 = spreadX(b, e.inI, e.inN);
+        const ls = layerOf.get(e.from) || 0;
+        const lt = layerOf.get(e.to) || 0;
+        const lane = e.far ? pickLane(x1, x2, ls, lt) : 0;
         const d = pathOf(
-          { ...a, type: e.from },
-          { ...b, type: e.to },
-          e.far ? lane++ : 0,
-          y1,
-          y2
+          a,
+          b,
+          lane,
+          x1,
+          x2
         );
         const c = colorOf(e.from);
         /* 边按状态换样式：通了的照常上类型色，没接上的淡下去，断了的走灰虚线 */
@@ -10769,9 +12134,9 @@
           c
         )}" d="${d}"/><path class="north-caltab-chain-arrow${sc}" style="--tt-c:${escapeHtml(
           c
-        )}" d="M ${b.x - 6} ${y2 - 3.6} L ${b.x - 0.5} ${y2} L ${
-          b.x - 6
-        } ${y2 + 3.6} Z"/>`;
+        )}" d="M ${x2 - 3.6} ${b.y - 6} L ${x2} ${b.y - 0.5} L ${
+          x2 + 3.6
+        } ${b.y - 6} Z"/>`;
       });
 
       /* —— 卡片层 —— */
@@ -10845,8 +12210,8 @@
             </div>
             ${
               edgeCount
-                ? `<div class="north-caltab-chain-foot">从左往右读：左边是前置，右边是它撑起来的目标。卡片灰一点 = 这期还没达标，最淡的 = 前置还没通、还没轮到它。<br>实线 = 这一环接上了（越淡 = 目标还没跟上），灰虚线 = 前置自己没达标、链条还没走到这。「建议起点」是起点里阻力最小的那个 —— 先啃它；「当前卡点」是顺着链第一个接不上的地方 —— 现在就堵在这。</div>`
-                : `<div class="north-caltab-chain-note">点右上角「编辑关系」，先给一个总也养不成的习惯挑几个前置习惯。箭头从左指向右：左边先立住，右边才立得住。</div>`
+                ? `<div class="north-caltab-chain-foot">从上往下读：上面是前置，下面是它撑起来的目标。卡片灰一点 = 这期还没达标，最淡的 = 前置还没通、还没轮到它。<br>实线 = 这一环接上了（越淡 = 目标还没跟上），灰虚线 = 前置自己没达标、链条还没走到这。「建议起点」是起点里阻力最小的那个 —— 先啃它；「当前卡点」是顺着链第一个接不上的地方 —— 现在就堵在这。</div>`
+                : `<div class="north-caltab-chain-note">点右上角「编辑关系」，先给一个总也养不成的习惯挑几个前置习惯。箭头从上指向下：上面先立住，下面才立得住。</div>`
             }
             ${
               /* 成本档那根竖条的解释只在**真有人标注**时才出现：
@@ -14714,6 +16079,19 @@
         return;
       }
 
+      /* 图谱自定义筛选的关键词输入：重绘后把焦点与光标还给输入框。 */
+      if (isMap && this._calTabMapKwFocus) {
+        this._calTabMapKwFocus = false;
+        const kwInput = container.querySelector("[data-caltab-map-custom-kw]");
+        if (kwInput) {
+          kwInput.focus();
+          const kwLen = (kwInput.value || "").length;
+          try {
+            kwInput.setSelectionRange(kwLen, kwLen);
+          } catch (e) {}
+        }
+      }
+
       /* 表格视图：搜索输入触发的重绘，要把焦点和光标还给输入框 ——
          否则打一个字就失焦，没法连续输入。标记只对该次重绘生效，
          点筛选 chips 之类的重绘不会来抢焦点。 */
@@ -14783,24 +16161,16 @@
 
     /* 渲染一个月的 42 格网格 */
     _buildCalendarMonthHtml(anchorDate, byDate, todayKey, ws) {
-      const year = anchorDate.getFullYear();
-      const month = anchorDate.getMonth();
-      /* 首格：本月 1 号所在周的第一天，固定铺满 6 行 */
-      const first = new Date(year, month, 1);
-      const lead =
-        ws === 1 ? (first.getDay() === 0 ? 6 : first.getDay() - 1) : first.getDay();
-      const start = new Date(year, month, 1 - lead);
-
+      const meta = this._calMonthGrid(anchorDate);
       let cells = "";
-      for (let i = 0; i < 42; i++) {
-        const d = new Date(start);
-        d.setDate(start.getDate() + i);
-        const dKey = this._calKey(d);
-        const sub = this._getLifelogCalendarSubtext(d);
+      meta.days.forEach((cell) => {
+        const d = cell.date;
+        const dKey = cell.key;
+        const sub = cell.sub;
         const dayRecords = byDate[dKey] || [];
         const cls = ["north-caltab-day"];
-        if (d.getMonth() !== month) cls.push("other-month");
-        if (d.getDay() === 0 || d.getDay() === 6) cls.push("weekend");
+        if (!cell.inMonth) cls.push("other-month");
+        if (cell.weekend) cls.push("weekend");
         if (dKey === todayKey) cls.push("today");
 
         /* 只留内容，颜色靠一条短色条 + 极淡底表达（对齐参考图的胶囊样式）。
@@ -14861,7 +16231,7 @@
                     </div>
                     <div class="north-caltab-items">${items}</div>
                 </div>`;
-      }
+      });
       return `<div class="north-caltab-grid">${cells}</div>`;
     }
 
@@ -14980,6 +16350,43 @@
           applySearch(inp.value);
         });
       }
+      /* 图谱自定义筛选的关键词输入：与表格搜索同款防抖。
+         输入法组词期间不重绘，组词结束再统一过滤；重绘后由
+         _paintCalendarTab 按 _calTabMapKwFocus 把焦点还给这个输入框。 */
+      if (!container._caltabMapKwBound) {
+        container._caltabMapKwBound = true;
+        const applyMapKw = (value) => {
+          this._calMapCustom().kw = value || "";
+          this._calTabMapKwFocus = true;
+          if (this._calTabMapKwTimer) clearTimeout(this._calTabMapKwTimer);
+          this._calTabMapKwTimer = setTimeout(() => {
+            this._calTabMapKwTimer = null;
+            if (!container.isConnected) return;
+            if (this._calTabView !== "map") {
+              this._calTabMapKwFocus = false;
+              return;
+            }
+            this._calMapRevealLatestDay();
+            this._paintCalendarTab(container);
+          }, 180);
+        };
+        container.addEventListener("input", (e) => {
+          const inp =
+            e.target.closest &&
+            e.target.closest("[data-caltab-map-custom-kw]");
+          if (!inp) return;
+          this._calMapCustom().kw = inp.value || "";
+          if (e.isComposing) return;
+          applyMapKw(inp.value);
+        });
+        container.addEventListener("compositionend", (e) => {
+          const inp =
+            e.target.closest &&
+            e.target.closest("[data-caltab-map-custom-kw]");
+          if (!inp) return;
+          applyMapKw(inp.value);
+        });
+      }
       /* 点面板外收起表格筛选面板。挂文档级、只挂一份，卸载时摘掉。
          收起时按钮的高亮按「是否真的有筛选在生效」重算，而不是一律去掉。 */
       if (!this._calTabTableFilterDocClick) {
@@ -15042,6 +16449,32 @@
           });
         };
         document.addEventListener("click", this._calTabTypesDocClick);
+      }
+      /* 点图谱筛选条外部收起日期 / 类型下拉；菜单项和按钮都在
+         .north-caltab-map-filters 里，所以点它们不会被这里误关。 */
+      if (!this._calTabMapMenuDocClick) {
+        this._calTabMapMenuDocClick = (e) => {
+          if (!this._calTabMapMenu) return;
+          if (
+            e.target &&
+            e.target.closest &&
+            e.target.closest(".north-caltab-map-filters")
+          ) {
+            return;
+          }
+          this._calTabMapMenu = "";
+          this._calTabMapMonthPick = 0;
+          document
+            .querySelectorAll(".north-caltab-map-menu.open")
+            .forEach((m) => m.classList.remove("open"));
+          document
+            .querySelectorAll(".north-caltab-map-dropbtn.open")
+            .forEach((b) => {
+              b.classList.remove("open");
+              b.setAttribute("aria-expanded", "false");
+            });
+        };
+        document.addEventListener("click", this._calTabMapMenuDocClick);
       }
 
       container.addEventListener("click", (e) => {
@@ -15371,21 +16804,294 @@
           );
           return;
         }
-        /* 图谱视图：点类型节点展开 / 收起它自己的当月记录。
-           排在 data-cal-id 之前 —— 节点按钮不是记录，不能被当成「跳文档」。
-           展开状态按类型名存，切筛选 / 翻页重绘后仍保持这一枝是开着的。 */
-        const mapType =
-          e.target.closest && e.target.closest("[data-caltab-map-type]");
-        if (mapType) {
-          const name = mapType.dataset.caltabMapType || "";
-          if (name) {
+        /* 图谱自己的筛选条：日期（全月 / 单日整月日历）、类型（多选）
+           与自定义筛选（日期区间 / 关键词 / 时段 / 任务状态）。
+           类型筛选复用顶部工具栏的 _calTabTypeFilter，与其它视图同一口径。
+           这些按钮都排在 data-cal-id 之前，避免被当成记录点击。 */
+        const mapLayout =
+          e.target.closest && e.target.closest("[data-caltab-map-layout]");
+        if (mapLayout) {
+          const layout = mapLayout.dataset.caltabMapLayout || "";
+          if (layout === "time" || layout === "type") {
+            this._calTabMapLayout = layout;
+            this._calTabMapMenu = "";
+            this._calTabMapMonthPick = 0;
+            this._paintCalendarTab(container);
+          }
+          return;
+        }
+        const mapMenuBtn =
+          e.target.closest && e.target.closest("[data-caltab-map-menu]");
+        if (mapMenuBtn) {
+          const which = mapMenuBtn.dataset.caltabMapMenu || "";
+          const known =
+            which === "date" || which === "type" || which === "custom";
+          const open = known
+            ? this._calTabMapMenu === which
+              ? ""
+              : which
+            : "";
+          this._calTabMapMenu = open;
+          this._calTabMapMonthPick = 0;
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 图谱月份栏：上 / 下个月、回到本月。日历与图谱共用 _calTabMonth，
+           所以切完月份主标题和整张图谱一起跟着走。 */
+        const mapMonthNav =
+          e.target.closest && e.target.closest("[data-caltab-map-month]");
+        if (mapMonthNav) {
+          const action = mapMonthNav.dataset.caltabMapMonth || "";
+          const base = this._calMonthAnchor();
+          let target = null;
+          if (action === "-1") {
+            target = new Date(base.getFullYear(), base.getMonth() - 1, 1);
+          } else if (action === "1") {
+            target = new Date(base.getFullYear(), base.getMonth() + 1, 1);
+          } else if (action === "today") {
+            const now = new Date();
+            target = new Date(now.getFullYear(), now.getMonth(), 1);
+          }
+          if (target) {
+            this._calMapGoMonth(target.getFullYear(), target.getMonth());
+          }
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 年月标题：展开 / 收起年月选择器，不改当前正在看的月份。 */
+        const mapMonthPick =
+          e.target.closest && e.target.closest("[data-caltab-map-monthpick]");
+        if (mapMonthPick) {
+          if (this._calMapPickYear()) {
+            this._calTabMapMonthPick = 0;
+          } else {
+            const base = this._calMonthAnchor();
+            this._calTabMapMonthPick = Math.min(
+              2099,
+              Math.max(1900, base.getFullYear())
+            );
+          }
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 年月选择器里逐年切换，还没落定到某个月。 */
+        const mapPickYear =
+          e.target.closest && e.target.closest("[data-caltab-map-pickyear]");
+        if (mapPickYear) {
+          const currentPick =
+            this._calMapPickYear() ||
+            Math.min(2099, Math.max(1900, this._calMonthAnchor().getFullYear()));
+          const delta =
+            (mapPickYear.dataset.caltabMapPickyear || "") === "-1" ? -1 : 1;
+          this._calTabMapMonthPick = Math.min(
+            2099,
+            Math.max(1900, currentPick + delta)
+          );
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 年月选择器里点月份：这才真正切图谱月份，单日与日期区间随即让位。 */
+        const mapPickMonth =
+          e.target.closest && e.target.closest("[data-caltab-map-pickmonth]");
+        if (mapPickMonth) {
+          const openYear = this._calMapPickYear();
+          const pickedMonth = Number(
+            mapPickMonth.dataset.caltabMapPickmonth
+          );
+          if (
+            openYear &&
+            Number.isInteger(pickedMonth) &&
+            pickedMonth >= 0 &&
+            pickedMonth <= 11
+          ) {
+            this._calMapGoMonth(openYear, pickedMonth);
+          }
+          this._paintCalendarTab(container);
+          return;
+        }
+        const mapDate =
+          e.target.closest && e.target.closest("[data-caltab-map-date]");
+        if (mapDate) {
+          const key = mapDate.dataset.caltabMapDate || "";
+          if (key) {
+            const win = this._calMapWindow();
+            const head = `${win.year}-${pad2(win.month + 1)}`;
+            if (key.slice(0, 7) !== head) {
+              const parts = key.split("-").map((x) => parseInt(x, 10));
+              this._calMapGoMonth(parts[0], parts[1] - 1);
+            }
+          }
+          this._calTabMapDateKey = key;
+          this._calTabMapMenu = "";
+          this._calTabMapMonthPick = 0;
+          /* 单日快捷筛选与自定义日期区间互斥：点了具体一天 / 全月，
+             就把区间清掉，避免两个日期条件叠在一起筛成空。 */
+          const dateCustom = this._calMapCustom();
+          if (dateCustom.rangeFrom || dateCustom.rangeTo) {
+            dateCustom.rangeFrom = "";
+            dateCustom.rangeTo = "";
+          }
+          if (key) {
             if (!(this._calTabMapExpanded instanceof Set)) {
               this._calTabMapExpanded = new Set();
             }
-            if (this._calTabMapExpanded.has(name)) {
-              this._calTabMapExpanded.delete(name);
+            this._calTabMapExpanded.add("day:" + key);
+          } else {
+            this._calMapRevealLatestDay();
+          }
+          this._paintCalendarTab(container);
+          return;
+        }
+        const mapTypeFilter =
+          e.target.closest && e.target.closest("[data-caltab-map-tfilter]");
+        if (mapTypeFilter) {
+          const name = mapTypeFilter.dataset.caltabMapTfilter || "";
+          if (!(this._calTabTypeFilter instanceof Set)) {
+            this._calTabTypeFilter = new Set();
+          }
+          if (!name) {
+            this._calTabTypeFilter.clear();
+          } else if (this._calTabTypeFilter.has(name)) {
+            this._calTabTypeFilter.delete(name);
+          } else {
+            this._calTabTypeFilter.add(name);
+          }
+          /* 类型可多选，面板保持展开，方便连续勾选；点外部才收起。 */
+          this._calTabMapMenu = "type";
+          /* 选完类型后把最近一个匹配日期展开，结果不会只剩一排收起节点。 */
+          const days = this._calMapTree();
+          if (days.length) {
+            if (!(this._calTabMapExpanded instanceof Set)) {
+              this._calTabMapExpanded = new Set();
+            }
+            this._calTabMapExpanded.add("day:" + days[0].key);
+          }
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 自定义筛选 · 日期区间：第一次点选开始日，第二次点选结束日；
+           先点后面的再点前面的会自动对调。只点一天就是单日区间。 */
+        const mapRangeDay =
+          e.target.closest && e.target.closest("[data-caltab-map-range]");
+        if (mapRangeDay) {
+          const key = mapRangeDay.dataset.caltabMapRange || "";
+          if (key) {
+            const win = this._calMapWindow();
+            const head = `${win.year}-${pad2(win.month + 1)}`;
+            if (key.slice(0, 7) !== head) {
+              const parts = key.split("-").map((x) => parseInt(x, 10));
+              this._calMapGoMonth(parts[0], parts[1] - 1);
+            }
+            const custom = this._calMapCustom();
+            if (!custom.rangeFrom || (custom.rangeFrom && custom.rangeTo)) {
+              custom.rangeFrom = key;
+              custom.rangeTo = "";
+            } else if (key < custom.rangeFrom) {
+              custom.rangeTo = custom.rangeFrom;
+              custom.rangeFrom = key;
             } else {
-              this._calTabMapExpanded.add(name);
+              custom.rangeTo = key;
+            }
+            /* 选了自定义区间，就把单日快捷筛选让出来，避免日期口径打架。 */
+            this._calTabMapDateKey = "";
+            this._calTabMapMenu = "custom";
+            this._calMapRevealLatestDay();
+            this._paintCalendarTab(container);
+          }
+          return;
+        }
+        /* 自定义筛选 · 时段 / 任务状态：点一下立即生效，面板保持打开方便连续调。 */
+        const mapPeriodChip =
+          e.target.closest && e.target.closest("[data-caltab-map-period]");
+        if (mapPeriodChip) {
+          const value = mapPeriodChip.dataset.caltabMapPeriod || "";
+          this._calMapCustom().period = value;
+          this._calTabMapMenu = "custom";
+          this._calMapRevealLatestDay();
+          this._paintCalendarTab(container);
+          return;
+        }
+        const mapStatusChip =
+          e.target.closest && e.target.closest("[data-caltab-map-status]");
+        if (mapStatusChip) {
+          const value = mapStatusChip.dataset.caltabMapStatus || "";
+          this._calMapCustom().status = value;
+          this._calTabMapMenu = "custom";
+          this._calMapRevealLatestDay();
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 自定义筛选 · 只清空日期区间，关键词 / 时段 / 状态保留。 */
+        const mapCustomReset =
+          e.target.closest && e.target.closest("[data-caltab-map-custom-reset]");
+        if (mapCustomReset) {
+          if ((mapCustomReset.dataset.caltabMapCustomReset || "") === "range") {
+            const custom = this._calMapCustom();
+            custom.rangeFrom = "";
+            custom.rangeTo = "";
+            this._calTabMapMenu = "custom";
+            this._calTabMapMonthPick = 0;
+            this._calMapRevealLatestDay();
+            this._paintCalendarTab(container);
+          }
+          return;
+        }
+        /* 自定义筛选 · 清空全部自定义条件，面板保持打开。 */
+        const mapCustomClear =
+          e.target.closest && e.target.closest("[data-caltab-map-custom-clear]");
+        if (mapCustomClear) {
+          this._resetCalMapCustom();
+          this._calTabMapMenu = "custom";
+          this._calTabMapMonthPick = 0;
+          this._calMapRevealLatestDay();
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 自定义筛选 · 清空关键词输入框，清完把焦点留在输入框里方便重新输入。 */
+        const mapKwClear =
+          e.target.closest &&
+          e.target.closest("[data-caltab-map-custom-kwclear]");
+        if (mapKwClear) {
+          this._calMapCustom().kw = "";
+          if (this._calTabMapKwTimer) {
+            clearTimeout(this._calTabMapKwTimer);
+            this._calTabMapKwTimer = null;
+          }
+          this._calTabMapKwFocus = true;
+          this._calTabMapMenu = "custom";
+          this._calMapRevealLatestDay();
+          this._paintCalendarTab(container);
+          return;
+        }
+        const mapClear =
+          e.target.closest && e.target.closest("[data-caltab-map-clear]");
+        if (mapClear) {
+          this._calTabMapDateKey = "";
+          if (this._calTabTypeFilter instanceof Set) {
+            this._calTabTypeFilter.clear();
+          }
+          this._calTabTaskOnly = false;
+          this._resetCalMapCustom();
+          this._calTabMapMenu = "";
+          this._calTabMapMonthPick = 0;
+          this._calMapRevealLatestDay();
+          this._paintCalendarTab(container);
+          return;
+        }
+        /* 图谱节点展开 / 收起：日期键与类型键都走这一条。
+           类型键带日期和分组，同一种类型在不同日期下互不牵连。 */
+        const mapToggle =
+          e.target.closest && e.target.closest("[data-caltab-map-toggle]");
+        if (mapToggle) {
+          const key = mapToggle.dataset.caltabMapToggle || "";
+          if (key) {
+            if (!(this._calTabMapExpanded instanceof Set)) {
+              this._calTabMapExpanded = new Set();
+            }
+            if (this._calTabMapExpanded.has(key)) {
+              this._calTabMapExpanded.delete(key);
+            } else {
+              this._calTabMapExpanded.add(key);
             }
             this._paintCalendarTab(container);
           }
@@ -16933,37 +18639,105 @@
       });
     }
 
-    /* 悬浮添加按钮：取可用类型。
-       只保留「真正有记录」的类型：统计每个类型在最近记录中出现的条数，
-       条数 >= 1 才进候选；在类型管理里配置过、但一条记录都没有的类型不再显示。
-       兜底：一个类型都没产生过记录（含记录数据尚未加载完的情况）时，
-       退回显示用户配置的全部类型，否则面板会空掉、连新建记录都选不了类型。
-       注意：计数范围是 Dock 一次查询上限的最近 200 条记录，
-       很久没用过的类型会自然沉底，不再出现在面板里。 */
-    _dockPickTypes() {
-      const used = [];
+    /* 悬浮添加按钮：取可选类型。显示方式由设置里的「添加记录时的类型列表」决定
+       （data.pickTypeMode，三选一）：
+         used   —— 仅用过的类型（默认，旧版行为）：只列记录里出现过的类型（按名称排序）；
+                   一条记录都没有（含缓存还没加载完）时退回配置里的全部类型（同样按名称排序
+                   去重）。返回单段并带 flat:true —— 打开面板时走旧版的扁平芯片样式，不画分组标题。
+         config —— 仅配置类型：按 typeGroups 的分组顺序、组内顺序铺出全部配置类型，
+                   不补充记录里的其他类型。
+         all    —— 全部类型：配置全量 + 记录补充。配置类型照 config 分组铺出；
+                   记录里出现过、但还没写进类型管理的类型按出现次数从多到少补充为最后一段。
+       配置段公共规则（config / all）：
+         1. 去首尾空白；同名类型只在首次出现的位置保留一次（与颜色、统计口径
+            「按首次出现算」的取法一致）；
+         2. 空分组（新建了分组还没加类型）不占一段，免得面板里留一个空标题；
+         3. 两处都没东西（类型管理里删空了且没有记录）才返回空数组，
+            由调用方退回「记录」兜底。 */
+    _dockPickTypeSections() {
+      const mode = this._pickTypeMode();
+      /* 记录里的类型计数：used 档直接当名单，all 档当「未配置类型的补充」，config 档不用 */
+      const count = new Map();
       const cached = this._lifelogDockCache;
       if (Array.isArray(cached)) {
-        const count = new Map();
         cached.forEach((r) => {
-          const t = ((r && r.type) || "").trim();
-          if (!t) return;
-          count.set(t, (count.get(t) || 0) + 1);
-        });
-        count.forEach((n, t) => {
-          if (n >= 1) used.push(t);
+          const name = ((r && r.type) || "").trim();
+          if (!name) return;
+          count.set(name, (count.get(name) || 0) + 1);
         });
       }
-      if (used.length) return used.sort();
-      /* 兜底：退回配置类型 */
-      const set = new Set();
+      /* —— used：只列记录里出现过的类型（旧版行为）；没有记录时退回配置里的全部类型 —— */
+      if (mode === "used") {
+        let names = Array.from(count.keys()).sort();
+        if (!names.length) {
+          const set = new Set();
+          (this.data.typeGroups || []).forEach((g) => {
+            if (!g) return;
+            (g.items || []).forEach((i) => {
+              const name = ((i && i.name) || "").trim();
+              if (name) set.add(name);
+            });
+          });
+          names = Array.from(set).sort();
+        }
+        if (!names.length) return [];
+        return [
+          {
+            title: "",
+            desc: "",
+            types: names,
+            extra: false,
+            flat: true,
+          },
+        ];
+      }
+      /* —— config / all：配置类型按分组铺出 —— */
+      const seen = new Set();
+      const sections = [];
       (this.data.typeGroups || []).forEach((g) => {
+        if (!g) return;
+        const types = [];
         (g.items || []).forEach((i) => {
-          const n = ((i && i.name) || "").trim();
-          if (n) set.add(n);
+          const name = ((i && i.name) || "").trim();
+          if (!name || seen.has(name)) return;
+          seen.add(name);
+          types.push(name);
+        });
+        if (!types.length) return;
+        sections.push({
+          title: ((g && g.name) || "").trim(),
+          desc: ((g && g.desc) || "").trim(),
+          types,
+          extra: false,
         });
       });
-      return Array.from(set).sort();
+      /* —— all：把记录里出现过、但类型管理里还没有的名字补充为最后一段 —— */
+      if (mode === "all") {
+        const extras = Array.from(count.keys())
+          .filter((name) => !seen.has(name))
+          .sort(
+            (a, b) =>
+              (count.get(b) || 0) - (count.get(a) || 0) || a.localeCompare(b, "zh")
+          );
+        if (extras.length) {
+          sections.push({
+            title: "记录中的其他类型",
+            desc: "出现在记录里、但还没加入类型管理的类型；可在「设置 → 类型管理」里添加",
+            types: extras,
+            extra: true,
+          });
+        }
+      }
+      return sections;
+    }
+
+    /* 扁平化的可选类型名单（保持上面的分组顺序）：给不关心分组的调用方用 */
+    _dockPickTypes() {
+      const all = [];
+      this._dockPickTypeSections().forEach((section) => {
+        section.types.forEach((name) => all.push(name));
+      });
+      return all;
     }
 
     /* Dock 悬浮添加按钮点击（与轻语同款逻辑） */
@@ -16974,6 +18748,7 @@
 
       const pickOverlay = root.querySelector("#lifelogDockPickOverlay");
       const pickTypes = root.querySelector("#lifelogDockPickTypes");
+      const pickPanel = root.querySelector("#lifelogDockPickPanel");
       const pickClose = root.querySelector("#lifelogDockPickClose");
       const modal = root.querySelector("#lifelogDockInputModal");
       const modalBack = root.querySelector("#lifelogDockInputModalBack");
@@ -16989,18 +18764,44 @@
         String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
       const openPick = () => {
-        const types = this._dockPickTypes();
-        if (types.length === 0) {
+        const sections = this._dockPickTypeSections();
+        if (sections.length === 0) {
           _selType = "记录";
           openInput();
           return;
         }
-        pickTypes.innerHTML = types
-          .map((t) => {
-            const color = this._dockTypeColor(t) || "";
-            return `<button class="north-lifelog-pick-type-chip" style="color:${color}">${escHtml(t)}</button>`;
-          })
-          .join("");
+        const chipHtml = (typeName, extra) => {
+          const color = this._dockTypeColor(typeName) || "";
+          return `<button type="button" class="north-lifelog-pick-type-chip" style="color:${color}"${
+            extra ? ' title="只出现在记录里，还没加入类型管理"' : ""
+          }>${escHtml(typeName)}</button>`;
+        };
+        /* flat：旧版样式 —— 不画分组标题、不套分组壳子，只有一排芯片（「仅用过的类型」档，
+           也是默认档）。分组标题 + 芯片流的新样式只给「仅配置类型 / 全部类型」两档用。 */
+        const flat = sections.length === 1 && !!sections[0].flat;
+        if (pickPanel) pickPanel.classList.toggle("is-flat", flat);
+        pickTypes.innerHTML = flat
+          ? sections[0].types.map((t) => chipHtml(t, false)).join("")
+          : sections
+              .map((section) => {
+                /* 分组标题：有名字才画；颜色点借组内第一个类型的颜色（经主题亮度钳制，
+                   与芯片同源）。没名字的分组（用户新建分组后还没起名）只铺芯片。 */
+                const title = section.title
+                  ? `<div class="north-lifelog-pick-group-title"${
+                      section.desc ? ` title="${escHtml(section.desc)}"` : ""
+                    }><i class="north-lifelog-pick-group-dot" style="color:${
+                      this._dockTypeColor(section.types[0]) || "var(--b3-theme-primary)"
+                    }"></i><span>${escHtml(section.title)}</span></div>`
+                  : "";
+                const chips = section.types
+                  .map((t) => chipHtml(t, !!section.extra))
+                  .join("");
+                return `<div class="north-lifelog-pick-group${section.extra ? " is-extra" : ""}">${title}<div class="north-lifelog-pick-chips">${chips}</div></div>`;
+              })
+              .join("");
+        /* 每次打开都从第一段开始看：上次翻到底后滚动位置会留在列表容器上 */
+        pickTypes.scrollTop = 0;
+        if (flat && pickPanel) pickPanel.scrollTop = 0;
         pickTypes.querySelectorAll(".north-lifelog-pick-type-chip").forEach((btn) => {
           btn.addEventListener("click", () => {
             _selType = btn.textContent;
@@ -18852,6 +20653,12 @@
     /* 当前生效的时间计算模式：end 结束模式（默认）/ start 开始模式 */
     _timeCalcMode() {
       return normTimeMode(this.data && this.data.timeCalcMode);
+    }
+
+    /* 当前生效的「添加记录时的类型列表」显示方式：
+       all 全部类型（默认，配置全量 + 记录补充）/ config 仅配置类型 / used 仅用过的类型 */
+    _pickTypeMode() {
+      return normPickTypeMode(this.data && this.data.pickTypeMode);
     }
 
     /* 按当前前缀与类型配色，生成「块属性 到 --tt-c」的映射规则，形如：
